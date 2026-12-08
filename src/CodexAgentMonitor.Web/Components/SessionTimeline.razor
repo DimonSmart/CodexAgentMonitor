@@ -4,14 +4,14 @@
 
 <section class="timeline" aria-label="Execution timeline" style="@TimelineStyle">
     <div class="timeline-controls">
-        <h3>Timeline</h3>
+        <h3>Operation timeline</h3>
         <MudButton Variant="Variant.Outlined" OnClick="FitAsync">Fit to session</MudButton>
         <MudButton Variant="Variant.Outlined" OnClick="FitSelectionAsync" Disabled="@(SelectedActivity is null)">Fit to selection</MudButton>
         <label>Agents <select aria-label="Filter agents" @bind="agentFilter" @bind:after="FilterAgentsAsync">
             <option value="all">All</option><option value="main">Main agent</option><option value="sub">Subagents</option><option value="active">Active</option>
         </select></label>
         <label>Operations <select aria-label="Filter operations" @bind="activityFilter" @bind:after="FilterActivitiesAsync">
-            <option value="all">All</option><option value="errors">Errors</option><option value="tools">Tool calls</option><option value="files">File operations</option><option value="commands">Commands</option><option value="tests">Tests</option><option value="waiting">Waiting</option>
+            <option value="all">All</option><option value="errors">Errors</option><option value="tools">Tool calls</option><option value="files">File operations</option><option value="commands">Commands</option><option value="tests">Tests</option><option value="waiting">Waiting</option><option value="model">Model inference</option><option value="communication">Communication</option><option value="compaction">Context compaction</option>
         </select></label>
         <label>Time <select aria-label="Time format" @bind="timeFormat"><option value="absolute">Absolute</option><option value="relative">Relative</option></select></label>
         <MudButton Variant="Variant.Text" OnClick="ZoomInAsync" aria-label="Zoom in">+</MudButton>
@@ -121,6 +121,7 @@
     [Parameter] public string? SelectedActivityId { get; set; }
     [Parameter] public TimelineFocus? Focus { get; set; }
     [Parameter] public Activity? SelectedActivity { get; set; }
+    [Parameter] public AgentExecutionSpan? ExecutionScope { get; set; }
     [Parameter] public EventCallback<string> AgentSelected { get; set; }
     [Parameter] public EventCallback<Activity> ActivitySelected { get; set; }
     [Parameter] public EventCallback<SessionEvent> EventSelected { get; set; }
@@ -326,8 +327,8 @@
             var activities = await Index.ListActivitiesAsync(Origin, missing, first, last, request.CancellationToken);
             request.CancellationToken.ThrowIfCancellationRequested();
             var events = await Index.ListTimelineEventsAsync(Origin, missing, first, last, request.CancellationToken);
-            var grouped = activities.ToLookup(activity => activity.AgentId);
-            var eventGroups = events.ToLookup(entry => entry.AgentId);
+            var grouped = activities.Where(activity => ExecutionScope?.TurnId is not { } turn || activity.TurnId == turn).ToLookup(activity => activity.AgentId);
+            var eventGroups = events.Where(entry => ExecutionScope?.TurnId is not { } turn || entry.TurnId == turn).ToLookup(entry => entry.AgentId);
             foreach (var id in missing)
                 {
                 rendered[id] = Place(grouped[id], first, last);
@@ -344,7 +345,7 @@
 
     private static IReadOnlyList<Placement> Place(IEnumerable<Activity> activities, long from, long to)
     {
-        var lanes = new List<double>();
+        var lanes = new List<long>();
         var layout = new List<(Activity Activity, double X, double Width, int Lane)>();
         foreach (var operation in activities.Where(op => !op.IsPoint).OrderBy(op => op.StartedAt ?? op.EndedAt))
         {
@@ -358,14 +359,14 @@
                 right = x;
             x = Math.Min(x, 997);
             right = Math.Max(right, x + 3);
-            var lane = lanes.FindIndex(previous => previous <= x);
+            var lane = lanes.FindIndex(previous => previous <= start.Value);
             if (lane < 0)
             {
                 lane = lanes.Count;
-                lanes.Add(right);
+                lanes.Add(end);
             }
             else
-                lanes[lane] = right;
+                lanes[lane] = end;
             layout.Add((operation, x, right - x, lane));
         }
 
@@ -398,8 +399,9 @@
     private (long From, long To) SessionRange()
     {
         const long lastSupportedTime = 253402300799999;
-        var first = Math.Min(Session.StartedAt ?? Session.LastObservedAt ?? 0, lastSupportedTime - 1000);
-        var last = Session.LastObservedAt ?? first;
+        var first = Math.Min(ExecutionScope?.StartedAt ?? ExecutionScope?.EndedAt ??
+            Agents.FirstOrDefault()?.StartedAt ?? Session.StartedAt ?? Session.LastObservedAt ?? 0, lastSupportedTime - 1000);
+        var last = ExecutionScope?.ObservedEnd ?? Agents.FirstOrDefault()?.LastObservedAt ?? Session.LastObservedAt ?? first;
         return (first, Math.Min(Math.Max(first + 1_000, last + 500), lastSupportedTime));
     }
 
@@ -422,6 +424,9 @@
         "commands" => activity.Kind == ActivityKind.CommandExecution,
         "tests" => activity.Kind == ActivityKind.Tests,
         "waiting" => activity.Kind == ActivityKind.WaitingForAgents,
+        "model" => activity.Kind == ActivityKind.ModelInference,
+        "communication" => activity.Kind == ActivityKind.AgentCommunication,
+        "compaction" => activity.Kind == ActivityKind.ContextCompaction,
         _ => true
     };
 

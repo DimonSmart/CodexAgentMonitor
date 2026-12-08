@@ -37,7 +37,7 @@
     private DotNetObjectReference<WorkspacePanel>? reference;
     private bool saving;
     private bool saveFailed;
-    private bool Expanded => preferences?.Expanded ?? true;
+    private bool Expanded => preferences?.Expanded ?? Side == WorkspaceSide.Navigation;
     private string ContentId => $"{Side.ToString().ToLowerInvariant()}-panel";
     private string? WidthStyle => preferences is { } value ? $"--panel-width: {value.Width}px" : null;
     private string ToggleLabel => $"{(Expanded ? "Collapse" : "Expand")} {Side}";
@@ -53,6 +53,16 @@
         module = await JS.InvokeAsync<IJSObjectReference>("import", "./workspace-panel.js");
         reference = DotNetObjectReference.Create(this);
         await module.InvokeVoidAsync("connectPanel", panel, reference, Side == WorkspaceSide.Navigation ? 1 : -1);
+    }
+
+    public Task OpenAsync()
+    {
+        if (preferences is { Expanded: false } value)
+        {
+            preferences = value with { Expanded = true };
+            return InvokeAsync(StateHasChanged);
+        }
+        return Task.CompletedTask;
     }
 
     private Task ToggleAsync() => preferences is { } value

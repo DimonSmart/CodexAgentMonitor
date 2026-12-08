@@ -73,7 +73,8 @@
                         </div>
                     </div>
                     <div class="session-summary quiet" aria-label="Session statistics">
-                        <span>Duration @CurrentTurnDuration()</span>
+                        <span>Current turn duration @CurrentTurnDuration()</span>
+                        <span>Session totals:</span>
                         <span>@StatisticsText.Number(sessionStatistics?.Agents) agents</span>
                         <span>@StatisticsText.Number(sessionStatistics?.ToolCalls) tool calls</span>
                         <span>@StatisticsText.Number(sessionStatistics?.Errors) errors</span>
@@ -96,12 +97,31 @@
                     else
                     {
                         <WarningList Snapshot="statisticsSnapshot" Statistics="sessionStatistics" Origin="origin" Thresholds="warningThresholds" Compact="true" />
-                        <SessionTimeline @key="(origin, selected.Id)" Origin="origin" Session="selected" Agents="agents"
-                                         Revision="revision" ChangedAgents="changedAgents" Preferences="timelinePreferences"
-                                         SelectedAgentId="@(timelineFocus?.Activity.AgentId ?? selectedAgentId)"
-                                         SelectedActivityId="@(timelineFocus?.Activity.Id ?? selectedActivityId)"
-                                         SelectedActivity="@(timelineFocus?.Activity ?? selectedActivity)" Focus="timelineFocus"
-                                         AgentSelected="SelectAgent" ActivitySelected="SelectActivityAsync" EventSelected="SelectEvent" />
+                        <div class="execution-workspace" hidden="@detailMode">
+                            <AgentExecutionTimeline @key="(origin, selected.Id)" Origin="origin" Session="selected" Agents="agents"
+                                                    Executions="executions" Preferences="timelinePreferences"
+                                                    SelectedAgentId="@selectedAgentId" SelectedExecutionId="@selectedExecutionId"
+                                                    AgentSelected="SelectAgent" ExecutionSelected="SelectExecutionAsync" />
+                        </div>
+                        @if (detailMode)
+                        {
+                            <div class="activity-heading">
+                                <MudButton Variant="Variant.Text" OnClick="ReturnToExecutionAsync">Back to Agent Execution</MudButton>
+                                <h3>Agent Activity</h3>
+                                @if (detailExecution is { TurnId: null })
+                                {
+                                    <span class="quiet">Operations in observed range; task attribution unknown.</span>
+                                }
+                            </div>
+                            <SessionTimeline @key="(origin, selected.Id, detailAgentId, detailExecution?.Id)" Origin="origin" Session="selected"
+                                             Agents="@(agents.Where(a => a.Id == (timelineFocus?.Activity.AgentId ?? detailAgentId)).ToArray())"
+                                             Revision="revision" ChangedAgents="changedAgents" Preferences="timelinePreferences"
+                                             SelectedAgentId="@(timelineFocus?.Activity.AgentId ?? selectedAgentId)"
+                                             SelectedActivityId="@(timelineFocus?.Activity.Id ?? selectedActivityId)"
+                                             SelectedActivity="@(timelineFocus?.Activity ?? selectedActivity)" Focus="timelineFocus"
+                                             ExecutionScope="detailExecution"
+                                             AgentSelected="SelectAgent" ActivitySelected="SelectActivityAsync" EventSelected="SelectEvent" />
+                        }
                     }
                 }
                 else
@@ -110,10 +130,12 @@
                     <p class="empty">@(origin == DataOrigin.Codex ? "Timeline is available once a session is indexed." : "Start the scenario to watch its agents work.")</p>
                 }
             </main>
-            <WorkspacePanel Side="WorkspaceSide.Inspector">
+            <WorkspacePanel Side="WorkspaceSide.Inspector" @ref="inspectorPanel">
                 <Inspector Session="SelectedSession" Agents="agents"
                            SelectedAgentId="@selectedAgentId" SelectedActivity="selectedActivity" Origin="origin"
                            SelectedEvent="selectedEvent" ShowTimeline="ShowEventOnTimelineAsync" EventRevision="eventRevision"
+                           Executions="executions" SelectedExecution="SelectedExecution" ExecutionSelected="SelectExecutionAsync"
+                           ViewActivity="ViewActivityAsync"
                            ShowCommunicationOnTimeline="ShowCommunicationOnTimelineAsync"
                            Statistics="statisticsSnapshot" Thresholds="warningThresholds" ActivitySelected="SelectActivityAsync" />
             </WorkspacePanel>
@@ -137,6 +159,16 @@
     private IReadOnlyList<AgentSummary> agents = [];
     private string? selectedId;
     private string? selectedAgentId;
+    private WorkspacePanel? inspectorPanel;
+    private IReadOnlyList<AgentExecutionSpan> executions = [];
+    private (DataOrigin Origin, string? SessionId)? executionSelection;
+    private string? selectedExecutionId;
+    private AgentExecutionSpan? SelectedExecution => executions.FirstOrDefault(s => s.Id == selectedExecutionId);
+    private bool detailMode;
+    private string? detailAgentId;
+    private AgentExecutionSpan? detailExecution;
+    private string? overviewAgentId;
+    private string? overviewExecutionId;
     private string? selectedActivityId;
     private Activity? selectedActivity;
     private TimelineFocus? timelineFocus;
@@ -316,6 +348,16 @@
             if (selectedEvent == entry)
                 selectedEvent = refreshed;
         }
+        if (updateSessionStatistics || executionSelection != (source, selection))
+        {
+            var projection = selection is not null ? await Index.ListExecutionsAsync(source, selection, rows) : [];
+            if (version != loadVersion || disposed) return;
+            executions = projection;
+            executionSelection = (source, selection);
+            if (selectedExecutionId is not null && SelectedExecution is null) selectedExecutionId = null;
+            if (detailExecution is not null)
+                detailExecution = projection.FirstOrDefault(s => s.Id == detailExecution.Id) ?? detailExecution;
+        }
         StatisticsSnapshot? snapshot = statisticsSnapshot;
         var stats = sessionStatistics;
         if (updateSessionStatistics || statisticsSelection != (source, selection))
@@ -350,6 +392,12 @@
 
     private void ClearDetails()
     {
+        detailMode = false;
+        detailAgentId = null;
+        detailExecution = null;
+        overviewAgentId = null;
+        overviewExecutionId = null;
+        selectedExecutionId = null;
         selectedAgentId = null;
         selectedActivityId = null;
         selectedActivity = null;
@@ -367,26 +415,69 @@
         projectStatisticsSnapshot = null;
     }
 
-    private Task SelectAgent(string id)
+    private async Task SelectAgent(string id)
     {
+        selectedExecutionId = null;
         timelineFocus = null;
         navigationVersion++;
         selectedAgentId = id;
         selectedActivityId = null;
         selectedActivity = null;
         selectedEvent = null;
-        return LoadAsync();
+        if (inspectorPanel is not null) await inspectorPanel.OpenAsync();
+        await LoadAsync();
     }
 
-    private Task SelectActivityAsync(Activity activity)
+    private async Task SelectExecutionAsync(AgentExecutionSpan span)
     {
+        selectedAgentId = span.AgentId;
+        selectedExecutionId = span.Id;
+        selectedActivityId = null;
+        selectedActivity = null;
+        selectedEvent = null;
+        timelineFocus = null;
+        navigationVersion++;
+        if (inspectorPanel is not null) await inspectorPanel.OpenAsync();
+    }
+
+    private Task ViewActivityAsync()
+    {
+        if (selectedAgentId is null) return Task.CompletedTask;
+        overviewAgentId = selectedAgentId;
+        overviewExecutionId = selectedExecutionId;
+        detailExecution = SelectedExecution;
+        detailAgentId = selectedAgentId;
+        detailMode = true;
+        timelineFocus = null;
+        view = SessionView.Timeline;
+        return Task.CompletedTask;
+    }
+
+    private async Task ReturnToExecutionAsync()
+    {
+        detailMode = false;
+        detailExecution = null;
+        detailAgentId = null;
+        timelineFocus = null;
+        selectedActivity = null;
+        selectedActivityId = null;
+        selectedEvent = null;
+        selectedAgentId = overviewAgentId;
+        selectedExecutionId = overviewExecutionId;
+        await LoadAsync();
+    }
+
+    private async Task SelectActivityAsync(Activity activity)
+    {
+        selectedExecutionId = null;
         timelineFocus = null;
         navigationVersion++;
         selectedAgentId = activity.AgentId;
         selectedActivityId = activity.Id;
         selectedActivity = activity;
         selectedEvent = null;
-        return LoadAsync();
+        if (inspectorPanel is not null) await inspectorPanel.OpenAsync();
+        await LoadAsync();
     }
 
     private void ShowEvents()
@@ -399,6 +490,9 @@
 
     private void ShowTimeline()
     {
+        detailMode = false;
+        detailExecution = null;
+        detailAgentId = null;
         timelineFocus = null;
         navigationVersion++;
         showProject = false;
@@ -420,14 +514,16 @@
         await LoadAsync();
     }
 
-    private void SelectEvent(SessionEvent entry)
+    private async Task SelectEvent(SessionEvent entry)
     {
+        selectedExecutionId = null;
         timelineFocus = null;
         navigationVersion++;
         selectedAgentId = entry.AgentId;
         selectedActivityId = null;
         selectedActivity = null;
         selectedEvent = entry;
+        if (inspectorPanel is not null) await inspectorPanel.OpenAsync();
     }
 
     private async Task ShowEventOnTimelineAsync(SessionEvent entry)
@@ -443,6 +539,10 @@
             return;
 
         ShowTimeline();
+        overviewAgentId = entry.AgentId;
+        overviewExecutionId = null;
+        detailMode = true;
+        detailAgentId = entry.AgentId;
         var load = SelectActivityAsync(activity);
         timelineFocus = new(activity);
         await load;
@@ -459,6 +559,11 @@
             return;
 
         ShowTimeline();
+        overviewAgentId = entry.AgentId;
+        overviewExecutionId = null;
+        detailMode = true;
+        detailAgentId = entry.AgentId;
+        await SelectActivityAsync(activity);
         timelineFocus = new(activity, entry.At);
     }
 

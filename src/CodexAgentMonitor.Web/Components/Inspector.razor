@@ -10,6 +10,32 @@
         <EventInspector @key="(Origin, Session.Id, entry.AgentId, entry.Id)" Origin="Origin" SessionId="@Session.Id"
                         Event="entry" ShowTimeline="ShowTimeline" />
     }
+    else if (SelectedExecution is { } execution)
+    {
+        <h3>Execution</h3>
+        <dl>
+            <dt>Task</dt><dd>@Value(assignment ?? execution.Label)</dd>
+            <dt>ID</dt><dd>@execution.Id</dd>
+            <dt>Agent</dt><dd>@execution.AgentId</dd>
+            <dt>Model</dt><dd>Historical model: N/A</dd>
+            <dt>Started</dt><dd>@Time(execution.StartedAt)</dd>
+            <dt>Ended</dt><dd>@Time(execution.EndedAt)</dd>
+            <dt>Confirmed through</dt><dd>@Time(execution.ConfirmedThrough)</dd>
+            <dt>Duration</dt><dd>@Duration(execution.StartedAt, execution.EndedAt, execution.StartedAt.HasValue && execution.EndedAt.HasValue)</dd>
+            <dt>State</dt><dd>@execution.State</dd>
+            <dt>Outcome</dt><dd>@execution.Outcome</dd>
+            <dt>Start confidence</dt><dd>@execution.StartConfidence</dd>
+            <dt>End confidence</dt><dd>@execution.EndConfidence</dd>
+            <dt>Root turn</dt><dd>@Value(execution.RootTurnId)</dd>
+            <dt>Child executions</dt><dd>@Executions.Count(s => s.ParentExecutionId == execution.Id)</dd>
+            <dt>Episode tokens / tools</dt><dd>N/A (not reliably attributed)</dd>
+        </dl>
+        <MudButton Variant="Variant.Outlined" OnClick="ViewActivity">Inspect Execution</MudButton>
+        @foreach (var child in Executions.Where(s => s.ParentExecutionId == execution.Id))
+        {
+            <button type="button" @onclick="() => ExecutionSelected.InvokeAsync(child)">@Value(child.Label ?? child.AgentId)</button>
+        }
+    }
     else if (SelectedActivity is { } activity)
     {
         <h3>Activity</h3>
@@ -34,6 +60,7 @@
     else if (Agents.FirstOrDefault(agent => agent.Id == SelectedAgentId) is { } agent)
     {
         <h3>Agent</h3>
+        <MudButton Variant="Variant.Outlined" OnClick="ViewActivity">View Activity</MudButton>
         <div role="tablist" aria-label="Agent details">
             @foreach (var tab in Enum.GetValues<AgentTab>())
             {
@@ -72,6 +99,13 @@
             <dt>Last observed</dt><dd>@Time(agent.LastObservedAt)</dd>
             <dt>Observed duration</dt><dd>@StatisticsText.Duration(agent.LastObservedAt - agent.StartedAt, true)</dd>
         </dl>
+        <section aria-label="Agent executions">
+            <h3>Executions</h3>
+            @foreach (var execution in Executions.Where(s => s.AgentId == agent.Id))
+            {
+                <div><button type="button" @onclick="() => ExecutionSelected.InvokeAsync(execution)">@Time(execution.StartedAt) · @Value(execution.Label) · @execution.Outcome</button></div>
+            }
+        </section>
         @if (agentStatistics is { } statistics)
         {
             <section class="inspector-statistics" aria-label="Agent statistics">
@@ -115,6 +149,10 @@
     [Parameter] public IReadOnlyList<AgentSummary> Agents { get; set; } = [];
     [Parameter] public string? SelectedAgentId { get; set; }
     [Parameter] public Activity? SelectedActivity { get; set; }
+    [Parameter] public AgentExecutionSpan? SelectedExecution { get; set; }
+    [Parameter] public IReadOnlyList<AgentExecutionSpan> Executions { get; set; } = [];
+    [Parameter] public EventCallback<AgentExecutionSpan> ExecutionSelected { get; set; }
+    [Parameter] public EventCallback ViewActivity { get; set; }
     [Parameter] public DataOrigin Origin { get; set; }
     [Parameter] public SessionEvent? SelectedEvent { get; set; }
     [Parameter] public EventCallback<SessionEvent> ShowTimeline { get; set; }
@@ -157,7 +195,12 @@
         var origin = Origin;
         var sessionId = Session.Id;
         var interactions = await Index.ListCommunicationAsync(origin, sessionId);
-        var latest = AgentAssignment.FindLatest(interactions, Agents, id);
+        var latest = SelectedExecution is { } execution
+            ? execution.Assignment is { } evidence
+                ? interactions.FirstOrDefault(item => item.AgentId == evidence.AgentId &&
+                    (item.EventId == evidence.EventId || item.Id == $"operation:{execution.TaskId}"))
+                : null
+            : AgentAssignment.FindLatest(interactions, Agents, id);
         var value = latest is null ? null : await AgentAssignment.ReadAsync(Index, origin, sessionId, latest);
         if (request == assignmentRequest)
             assignment = value;

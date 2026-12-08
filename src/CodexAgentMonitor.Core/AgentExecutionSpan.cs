@@ -162,7 +162,7 @@ public static class AgentExecutionReconstruction
                 var anchor = g.FirstOrDefault(e => e.Kind != EventKind.ToolResult && e.At.HasValue);
                 if (anchor is null) return Enumerable.Empty<(ExecutionSignal Signal, string Target)>();
                 return g.SelectMany(e => e.Communication!.Recipients.Append(e.RelatedAgentId))
-                    .Select(Resolve).OfType<string>().Distinct().Select(id => (anchor, id));
+                    .Select(Resolve).OfType<string>().Distinct().Select(id => (Signal: anchor, Target: id));
             }).ToLookup(x => x.Target);
         var linked = new Dictionary<string, AgentExecutionSpan>(StringComparer.Ordinal);
         foreach (var group in spans.GroupBy(s => s.AgentId))

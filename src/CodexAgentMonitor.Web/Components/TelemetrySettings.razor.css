@@ -1,0 +1,40 @@
+.telemetry-settings {
+    padding: 1rem;
+    max-width: 46rem;
+}
+
+.telemetry-settings h2 {
+    margin: 0 0 .4rem;
+    font-size: 1rem;
+}
+
+.telemetry-settings p {
+    margin: .4rem 0;
+    overflow-wrap: anywhere;
+}
+
+.telemetry-settings label {
+    display: grid;
+    gap: .25rem;
+    margin-top: .75rem;
+}
+
+.telemetry-settings .telemetry-archive {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    margin-bottom: .75rem;
+}
+
+.telemetry-settings textarea,
+.telemetry-settings input[type="number"] {
+    background: transparent;
+    color: inherit;
+    border: 1px solid currentColor;
+    border-radius: .25rem;
+    padding: .3rem;
+}
+
+.telemetry-settings input[type="number"] {
+    width: 7rem;
+}

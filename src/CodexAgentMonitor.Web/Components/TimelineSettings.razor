@@ -1,0 +1,47 @@
+<section class="general-settings" aria-labelledby="timeline-settings-heading">
+    <h2 id="timeline-settings-heading">Timeline settings</h2>
+    <div class="general-fields">
+        <label>Row density <select @bind="density" disabled="@Disabled"><option value="@TimelineDensity.Compact">Compact</option><option value="@TimelineDensity.Normal">Normal</option><option value="@TimelineDensity.Comfortable">Comfortable</option></select></label>
+        <label>Default scale <select @bind="scale" disabled="@Disabled"><option value="@TimelineScale.FitSession">Fit to session</option><option value="@TimelineScale.LastMinute">Last minute</option><option value="@TimelineScale.LastFiveMinutes">Last five minutes</option></select></label>
+        <label><input type="checkbox" @bind="follow" disabled="@Disabled" /> Follow live by default</label>
+        <label><input type="checkbox" @bind="interactions" disabled="@Disabled" /> Show interactions</label>
+        <label><input type="checkbox" @bind="completed" disabled="@Disabled" /> Show completed agents</label>
+        <label>Model inference <input type="color" @bind="model" disabled="@Disabled" /></label>
+        <label>Tool and command execution <input type="color" @bind="tool" disabled="@Disabled" /></label>
+        <label>File activity <input type="color" @bind="file" disabled="@Disabled" /></label>
+        <label>Tests <input type="color" @bind="test" disabled="@Disabled" /></label>
+        <label>Waiting <input type="color" @bind="waiting" disabled="@Disabled" /></label>
+        <label>Response <input type="color" @bind="response" disabled="@Disabled" /></label>
+        <label>Context compaction <input type="color" @bind="compaction" disabled="@Disabled" /></label>
+        <label>Idle <input type="color" @bind="idle" disabled="@Disabled" /></label>
+        <label>Unknown <input type="color" @bind="unknown" disabled="@Disabled" /></label>
+    </div>
+    <MudButton Variant="Variant.Outlined" OnClick="SaveAsync" Disabled="@Disabled">Save timeline settings</MudButton>
+    <p role="status">@status</p>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public TimelinePreferences Value { get; set; } = new();
+    [Parameter] public EventCallback<TimelinePreferences> Saved { get; set; }
+    private TimelineDensity density;
+    private TimelineScale scale;
+    private bool follow, interactions, completed, saving;
+    private string model = "", tool = "", file = "", test = "", waiting = "", response = "", compaction = "", idle = "", unknown = "";
+    private string? status;
+    private bool Disabled => saving || !RendererInfo.IsInteractive;
+    protected override void OnInitialized()
+    {
+        (density, scale, follow, interactions, completed, model, tool, file, test, waiting, response, compaction, idle, unknown) = Value;
+    }
+    private async Task SaveAsync()
+    {
+        saving = true;
+        try
+        {
+            await Saved.InvokeAsync(new(density, scale, follow, interactions, completed, model, tool, file, test, waiting, response, compaction, idle, unknown));
+            status = "Timeline settings saved.";
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException) { status = "Unable to save Timeline settings. Try again."; }
+        finally { saving = false; }
+    }
+}

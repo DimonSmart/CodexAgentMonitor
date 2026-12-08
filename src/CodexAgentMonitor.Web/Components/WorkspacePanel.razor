@@ -1,0 +1,112 @@
+@implements IAsyncDisposable
+@inject LocalTelemetryIndex Index
+@inject IJSRuntime JS
+
+<div @ref="panel" class="@($"workspace-panel workspace-panel-{Side.ToString().ToLowerInvariant()}")" data-expanded="@Expanded.ToString().ToLowerInvariant()"
+     style="@WidthStyle">
+    <h2 class="panel-heading">
+        <button class="panel-toggle" type="button" aria-controls="@ContentId" aria-expanded="@Expanded.ToString().ToLowerInvariant()"
+                title="@ToggleLabel" aria-label="@ToggleLabel" disabled="@(!RendererInfo.IsInteractive || preferences is null || saving)"
+                @onclick="ToggleAsync">
+            <span aria-hidden="true">@Chevron</span>
+            @if (Expanded)
+            {
+                <span>@Side</span>
+            }
+        </button>
+    </h2>
+    <div id="@ContentId" class="panel-content" hidden="@(!Expanded)">
+        @ChildContent
+    </div>
+    <div class="panel-handle" hidden="@(!Expanded)" role="separator" aria-label="@($"Resize {Side}")"
+         aria-controls="@ContentId" aria-orientation="vertical" aria-valuemin="@PanelPreferences.MinimumWidth"
+         aria-valuemax="@PanelPreferences.MaximumWidth" aria-valuenow="@preferences?.Width" tabindex="0"></div>
+    @if (saveFailed)
+    {
+        <span class="panel-error" role="status">Unable to save panel layout.</span>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public WorkspaceSide Side { get; set; }
+    [Parameter, EditorRequired] public RenderFragment? ChildContent { get; set; }
+
+    private PanelPreferences? preferences;
+    private ElementReference panel;
+    private IJSObjectReference? module;
+    private DotNetObjectReference<WorkspacePanel>? reference;
+    private bool saving;
+    private bool saveFailed;
+    private bool Expanded => preferences?.Expanded ?? true;
+    private string ContentId => $"{Side.ToString().ToLowerInvariant()}-panel";
+    private string? WidthStyle => preferences is { } value ? $"--panel-width: {value.Width}px" : null;
+    private string ToggleLabel => $"{(Expanded ? "Collapse" : "Expand")} {Side}";
+    private string Chevron => Expanded == (Side == WorkspaceSide.Navigation) ? "‹" : "›";
+
+    protected override async Task OnInitializedAsync() => preferences = await Index.ReadPanelPreferencesAsync(Side);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        module = await JS.InvokeAsync<IJSObjectReference>("import", "./workspace-panel.js");
+        reference = DotNetObjectReference.Create(this);
+        await module.InvokeVoidAsync("connectPanel", panel, reference, Side == WorkspaceSide.Navigation ? 1 : -1);
+    }
+
+    private Task ToggleAsync() => preferences is { } value
+        ? SaveAsync(value with { Expanded = !value.Expanded })
+        : Task.CompletedTask;
+
+    [JSInvokable]
+    public async Task ResizePanel(int width)
+    {
+        if (preferences is not { Expanded: true } value)
+            return;
+
+        await SaveAsync(value with { Width = Math.Clamp(width, PanelPreferences.MinimumWidth, PanelPreferences.MaximumWidth) });
+        StateHasChanged();
+    }
+
+    private async Task SaveAsync(PanelPreferences value)
+    {
+        if (saving || value == preferences)
+            return;
+
+        saving = true;
+        try
+        {
+            await Index.SavePanelPreferencesAsync(Side, value);
+            preferences = value;
+            saveFailed = false;
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            saveFailed = true;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (module is not null)
+            {
+                await module.InvokeVoidAsync("disconnectPanel", panel);
+                await module.DisposeAsync();
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+        finally
+        {
+            reference?.Dispose();
+        }
+    }
+}

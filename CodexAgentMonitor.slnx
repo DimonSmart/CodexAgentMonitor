@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/CodexAgentMonitor.Collector/CodexAgentMonitor.Collector.csproj" />
+    <Project Path="src/CodexAgentMonitor.Core/CodexAgentMonitor.Core.csproj" />
+    <Project Path="src/CodexAgentMonitor.Simulation/CodexAgentMonitor.Simulation.csproj" />
+    <Project Path="src/CodexAgentMonitor.Storage/CodexAgentMonitor.Storage.csproj" />
+    <Project Path="src/CodexAgentMonitor.Web/CodexAgentMonitor.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/CodexAgentMonitor.Tests/CodexAgentMonitor.Tests.csproj" />
+  </Folder>
+</Solution>

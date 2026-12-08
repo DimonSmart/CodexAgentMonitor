@@ -1,0 +1,180 @@
+@inject LocalTelemetryIndex Index
+
+<aside class="inspector" aria-label="Inspector">
+    @if (Session is null)
+    {
+        <p class="quiet">Select a session to inspect its details.</p>
+    }
+    else if (SelectedEvent is { } entry)
+    {
+        <EventInspector @key="(Origin, Session.Id, entry.AgentId, entry.Id)" Origin="Origin" SessionId="@Session.Id"
+                        Event="entry" ShowTimeline="ShowTimeline" />
+    }
+    else if (SelectedActivity is { } activity)
+    {
+        <h3>Activity</h3>
+        <dl>
+            <dt>Label</dt><dd>@Value(activity.Label)</dd>
+            <dt>ID</dt><dd>@Value(activity.Id)</dd>
+            <dt>Agent</dt><dd>@Value(activity.AgentId)</dd>
+            <dt>Type</dt><dd>@activity.Kind</dd>
+            <dt>Status</dt><dd>@Value(activity.Status)</dd>
+            <dt>Started</dt><dd>@Time(activity.StartedAt)</dd>
+            <dt>Ended</dt><dd>@Time(activity.EndedAt)</dd>
+            <dt>Duration</dt><dd>@Duration(activity.StartedAt, activity.EndedAt, activity.Confidence != Confidence.Unknown)</dd>
+            <dt>Confidence</dt><dd>@activity.Confidence</dd>
+            <dt>Exit code</dt><dd>@(activity.ExitCode?.ToString() ?? "N/A")</dd>
+        </dl>
+        @if (activity.Id.StartsWith("operation:", StringComparison.Ordinal))
+        {
+            <ToolCallInspector @key="(Origin, Session.Id, activity.AgentId, activity.Id)"
+                               Origin="Origin" SessionId="@Session.Id" Activity="activity" />
+        }
+    }
+    else if (Agents.FirstOrDefault(agent => agent.Id == SelectedAgentId) is { } agent)
+    {
+        <h3>Agent</h3>
+        <div role="tablist" aria-label="Agent details">
+            @foreach (var tab in Enum.GetValues<AgentTab>())
+            {
+                <button type="button" role="tab" aria-selected="@(agentTab == tab ? "true" : "false")"
+                        @onclick="() => agentTab = tab">@tab</button>
+            }
+        </div>
+        @if (agentTab == AgentTab.Tools)
+        {
+            <AgentTools Statistics="Statistics" AgentId="@agent.Id" ActivitySelected="ActivitySelected" />
+        }
+        else if (agentTab == AgentTab.Files)
+        {
+            <AgentFiles @key="(Origin, Session.Id, agent.Id)" Origin="Origin" SessionId="@Session.Id"
+                        AgentId="@agent.Id" Statistics="Statistics" />
+        }
+        else if (agentTab == AgentTab.Communication)
+        {
+            <CommunicationInspector @key="(Origin, Session.Id, agent.Id)" Origin="Origin" SessionId="@Session.Id"
+                                    AgentId="@agent.Id" Revision="EventRevision" ShowTimeline="ShowCommunicationOnTimeline" />
+        }
+        else
+        {
+        <dl>
+            <dt>Name</dt><dd>@Value(agent.Name)</dd>
+            <dt>ID</dt><dd>@Value(agent.Id)</dd>
+            <dt>Role</dt><dd>@Value(agent.Role)</dd>
+            <dt>Status</dt><dd>@agent.Status</dd>
+            <dt>Parent</dt><dd>@Value(agent.ParentId)</dd>
+            <dt>Children</dt><dd>@Agents.Count(item => item.ParentId == agent.Id)</dd>
+            <dt>Model</dt><dd>@Value(agent.Model)</dd>
+            <dt>Reasoning effort</dt><dd>@Value(agent.Effort)</dd>
+            <dt>Working directory</dt><dd>@Value(agent.WorkingDirectory)</dd>
+            <dt>Task</dt><dd>@Value(assignment)</dd>
+            <dt>Started</dt><dd>@Time(agent.StartedAt)</dd>
+            <dt>Last observed</dt><dd>@Time(agent.LastObservedAt)</dd>
+            <dt>Observed duration</dt><dd>@StatisticsText.Duration(agent.LastObservedAt - agent.StartedAt, true)</dd>
+        </dl>
+        @if (agentStatistics is { } statistics)
+        {
+            <section class="inspector-statistics" aria-label="Agent statistics">
+                <h3>Statistics</h3>
+                <div class="statistics-toolbar" role="group" aria-label="Agent statistics scope">
+                    <MudButton Variant="@(!includeSubagents ? Variant.Filled : Variant.Text)"
+                               aria-pressed="@(!includeSubagents ? "true" : "false")"
+                               OnClick="() => ChangeScope(false)">Self</MudButton>
+                    <MudButton Variant="@(includeSubagents ? Variant.Filled : Variant.Text)"
+                               aria-pressed="@(includeSubagents ? "true" : "false")"
+                               OnClick="() => ChangeScope(true)">Including Subagents</MudButton>
+                </div>
+                <StatisticsMetrics Value="statistics" SpanLabel="Observed span" />
+                <WarningList Snapshot="Statistics" Statistics="statistics" Origin="Origin" Thresholds="Thresholds"
+                             AgentId="@agent.Id" IncludeSubagents="includeSubagents" />
+            </section>
+        }
+        }
+    }
+    else
+    {
+        <h3>Session</h3>
+        <dl>
+            <dt>Name</dt><dd>@Value(Session.Name)</dd>
+            <dt>ID</dt><dd>@Value(Session.Id)</dd>
+            <dt>Status</dt><dd>@Session.Status</dd>
+            <dt>Project</dt><dd>@Value(Session.WorkingDirectory)</dd>
+            <dt>Worktree</dt><dd>@Value(Session.Worktree)</dd>
+            <dt>Started</dt><dd>@Time(Session.StartedAt)</dd>
+            <dt>Last observed</dt><dd>@Time(Session.LastObservedAt)</dd>
+            <dt>Agents</dt><dd>@Agents.Count</dd>
+        </dl>
+        <CommunicationInspector @key="(Origin, Session.Id)" Origin="Origin" SessionId="@Session.Id"
+                                Revision="EventRevision" ShowTimeline="ShowCommunicationOnTimeline" />
+    }
+</aside>
+
+@code {
+    [CascadingParameter] private WorkspaceClock Clock { get; set; } = null!;
+    [Parameter] public SessionSummary? Session { get; set; }
+    [Parameter] public IReadOnlyList<AgentSummary> Agents { get; set; } = [];
+    [Parameter] public string? SelectedAgentId { get; set; }
+    [Parameter] public Activity? SelectedActivity { get; set; }
+    [Parameter] public DataOrigin Origin { get; set; }
+    [Parameter] public SessionEvent? SelectedEvent { get; set; }
+    [Parameter] public EventCallback<SessionEvent> ShowTimeline { get; set; }
+    [Parameter] public EventCallback<SessionCommunication> ShowCommunicationOnTimeline { get; set; }
+    [Parameter] public long EventRevision { get; set; }
+    [Parameter] public StatisticsSnapshot? Statistics { get; set; }
+    [Parameter, EditorRequired] public WarningThresholds Thresholds { get; set; } = new();
+    [Parameter] public EventCallback<Activity> ActivitySelected { get; set; }
+
+    private enum AgentTab { Overview, Tools, Files, Communication }
+
+    private AgentTab agentTab;
+    private string? assignment;
+    private int assignmentRequest;
+
+    private bool includeSubagents;
+    private string? statisticsAgent;
+    private StatisticsSnapshot? calculatedFrom;
+    private ExecutionStatistics? agentStatistics;
+
+    protected override void OnParametersSet()
+    {
+        if (statisticsAgent != SelectedAgentId)
+        {
+            agentTab = AgentTab.Overview;
+            includeSubagents = false;
+            statisticsAgent = SelectedAgentId;
+            ChangeScope(false);
+        }
+        if (calculatedFrom != Statistics)
+            ChangeScope(includeSubagents);
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var request = ++assignmentRequest;
+        assignment = null;
+        if (Session is null || SelectedAgentId is not { } id)
+            return;
+        var origin = Origin;
+        var sessionId = Session.Id;
+        var interactions = await Index.ListCommunicationAsync(origin, sessionId);
+        var latest = AgentAssignment.FindLatest(interactions, Agents, id);
+        var value = latest is null ? null : await AgentAssignment.ReadAsync(Index, origin, sessionId, latest);
+        if (request == assignmentRequest)
+            assignment = value;
+    }
+
+    private void ChangeScope(bool include)
+    {
+        includeSubagents = include;
+        calculatedFrom = Statistics;
+        agentStatistics = statisticsAgent is { } id ? Statistics?.Calculate(id, includeSubagents) : null;
+    }
+
+    private static string Value(string? value) => string.IsNullOrWhiteSpace(value) ? "N/A" : value;
+    private string Time(long? value) => Clock.Format(value);
+    private static string Duration(long? start, long? end, bool known) =>
+        known && start is { } first && end is { } last && last >= first
+            ? $"{(last - first) / 1000d:0.###} s" : "N/A";
+}
+
+

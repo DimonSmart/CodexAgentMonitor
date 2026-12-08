@@ -1,0 +1,139 @@
+@inject LocalTelemetryIndex Index
+@implements IDisposable
+
+<section class="events" aria-label="Session events">
+    <div class="event-filters">
+        <label>Search events
+            <input type="search" @oninput="SearchAsync" />
+        </label>
+        <label>Agent
+            <select aria-label="Agent" value="@filter.AgentId" @onchange="args => SetFilter(filter with { AgentId = FilterValue(args) })">
+                <option value="">All agents</option>
+                @foreach (var agent in Agents)
+                {
+                    <option value="@agent.Id">@EventRedaction.Text(agent.Name ?? agent.Role ?? agent.Path ?? agent.Id)</option>
+                }
+            </select>
+        </label>
+        <label>Event type
+            <select aria-label="Event type" value="@filter.SourceType" @onchange="args => SetFilter(filter with { SourceType = FilterValue(args) })">
+                <option value="">All types</option>
+                @foreach (var sourceType in options.SourceTypes)
+                {
+                    <option value="@sourceType">@EventRedaction.Text(sourceType)</option>
+                }
+            </select>
+        </label>
+        <label>Tool
+            <select aria-label="Tool" value="@filter.ToolName" @onchange="args => SetFilter(filter with { ToolName = FilterValue(args) })">
+                <option value="">All tools</option>
+                @foreach (var tool in options.ToolNames)
+                {
+                    <option value="@tool">@EventRedaction.Text(tool)</option>
+                }
+            </select>
+        </label>
+    </div>
+    <div class="event-table" role="table" aria-label="Chronological event log">
+        <div class="event-table-scroll" @key="filter">
+            <div class="event-columns event-head" role="row">
+                <span role="columnheader">Timestamp</span><span role="columnheader">Agent</span>
+                <span role="columnheader">Event Type</span><span role="columnheader">Description</span>
+                <span role="columnheader">Duration</span><span role="columnheader">Status</span>
+            </div>
+            <Virtualize TItem="SessionEvent" @ref="rows" ItemsProvider="ProvideRowsAsync" ItemSize="36" Context="entry">
+                <ItemContent>
+                    @{ var selected = Selected is { } current && entry.Id == current.Id && entry.AgentId == current.AgentId; }
+                    <div class="event-columns event-row @(selected ? "selected" : "")" role="row"
+                         @key="(entry.AgentId, entry.Id)" @onclick="() => EventSelected.InvokeAsync(entry)">
+                        <div role="cell">
+                            <button type="button" class="event-select" aria-pressed="@selected"
+                                    aria-label="@($"Inspect event {Display(entry.SourceType)} at {Time(entry.ObservedAt)}")"
+                                    @onclick="() => EventSelected.InvokeAsync(entry)" @onclick:stopPropagation="true">@Time(entry.ObservedAt)</button>
+                        </div>
+                        <span role="cell" title="@Display(entry.AgentName ?? entry.AgentId)">@Display(entry.AgentName ?? entry.AgentId)</span>
+                        <span role="cell" title="@Display(entry.SourceType)">@Display(entry.SourceType)</span>
+                        <span role="cell" title="@Display(entry.Description)">@Display(entry.Description)</span>
+                        <span role="cell">@Duration(entry)</span><span role="cell">@Display(entry.Status)</span>
+                    </div>
+                </ItemContent>
+                <EmptyContent><p class="empty">No events match these filters.</p></EmptyContent>
+            </Virtualize>
+        </div>
+    </div>
+</section>
+
+@code {
+    [CascadingParameter] private WorkspaceClock Clock { get; set; } = null!;
+    [Parameter] public DataOrigin Origin { get; set; }
+    [Parameter, EditorRequired] public string SessionId { get; set; } = "";
+    [Parameter, EditorRequired] public IReadOnlyList<AgentSummary> Agents { get; set; } = [];
+    [Parameter] public long Revision { get; set; }
+    [Parameter] public SessionEvent? Selected { get; set; }
+    [Parameter] public EventCallback<SessionEvent> EventSelected { get; set; }
+
+    private readonly CancellationTokenSource lifetime = new();
+    private Virtualize<SessionEvent>? rows;
+    private EventFilter filter = new();
+    private EventFilterOptions options = new([], []);
+    private long revision = -1;
+    private int searchRevision;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (revision == Revision)
+            return;
+
+        var currentRevision = revision = Revision;
+        var currentOptions = await Index.ListEventFilterOptionsAsync(Origin, SessionId, lifetime.Token);
+        if (lifetime.IsCancellationRequested || currentRevision != revision)
+            return;
+
+        options = currentOptions;
+        if (rows is not null)
+            await rows.RefreshDataAsync();
+    }
+
+    private async ValueTask<ItemsProviderResult<SessionEvent>> ProvideRowsAsync(ItemsProviderRequest request)
+    {
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, request.CancellationToken);
+        var page = await Index.ListEventsAsync(Origin, SessionId, filter, request.StartIndex, request.Count, cancellation.Token);
+        return new ItemsProviderResult<SessionEvent>(page.Events, page.TotalCount);
+    }
+
+    private void SetFilter(EventFilter value) => filter = value;
+
+    private async Task SearchAsync(ChangeEventArgs args)
+    {
+        var current = ++searchRevision;
+        var search = FilterValue(args);
+        var token = lifetime.Token;
+        try
+        {
+            await Task.Delay(180, token);
+            if (current == searchRevision)
+                filter = filter with { Search = search };
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+    }
+
+    private static string? FilterValue(ChangeEventArgs args) =>
+        string.IsNullOrWhiteSpace(args.Value?.ToString()) ? null : args.Value.ToString();
+
+    internal static string Display(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? "N/A" : EventRedaction.Text(value);
+
+    private string Time(long? value) => Clock.Format(value);
+
+    internal static string Duration(SessionEvent entry) => entry.Duration is { } value
+        ? $"{(entry.ExactDuration ? "" : "≈ ")}{value / 1000d:0.###} s"
+        : "N/A";
+
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

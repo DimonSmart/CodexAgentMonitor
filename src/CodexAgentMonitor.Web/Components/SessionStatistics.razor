@@ -1,0 +1,69 @@
+@using static CodexAgentMonitor.Web.StatisticsText
+
+<section class="statistics" aria-label="Execution statistics">
+    <div class="statistics-toolbar" role="group" aria-label="Statistics scope">
+        <MudButton Variant="@(!ProjectSelected ? Variant.Filled : Variant.Text)" aria-pressed="@(!ProjectSelected ? "true" : "false")"
+                   OnClick="() => ScopeChanged.InvokeAsync(false)">Session</MudButton>
+        <MudButton Variant="@(ProjectSelected ? Variant.Filled : Variant.Text)" Disabled="@(ProjectName is null)"
+                   aria-pressed="@(ProjectSelected ? "true" : "false")"
+                   OnClick="() => ScopeChanged.InvokeAsync(true)">Project</MudButton>
+        @if (ProjectSelected)
+        {
+            <span class="quiet">@ProjectName</span>
+        }
+    </div>
+    @if (Value is { } statistics)
+    {
+        <StatisticsMetrics Value="statistics" SpanLabel="@(ProjectSelected ? "Project observed span" : "Session duration (observed)")" />
+        <WarningList Snapshot="Snapshot" Statistics="statistics" Origin="Origin" Thresholds="Thresholds" />
+        <h3>Tool usage</h3>
+        @if (statistics.Tools.Count == 0)
+        {
+            <p class="quiet">No tool calls observed.</p>
+        }
+        else
+        {
+            <table class="statistics-table">
+                <thead><tr><th scope="col">Tool</th><th scope="col">Calls</th><th scope="col">Time</th>
+                    <th scope="col">Errors</th><th scope="col">Repeated exit errors</th></tr></thead>
+                <tbody>
+                    @foreach (var tool in statistics.Tools)
+                    {
+                        <tr><th scope="row">@(tool.Name ?? "N/A")</th><td>@Number(tool.Calls)</td>
+                            <td>@Duration(tool.Duration, tool.Estimated)</td><td>@Number(tool.Errors)</td>
+                            <td>@Number(tool.RepeatedExitErrors)</td></tr>
+                    }
+                </tbody>
+            </table>
+        }
+
+        <h3>Tokens by agent</h3>
+        @if (statistics.AgentTokens.Count == 0)
+        {
+            <p class="quiet">N/A</p>
+        }
+        else
+        {
+            <table class="statistics-table">
+                <thead><tr><th scope="col">Agent</th><th scope="col">Total tokens</th><th scope="col">Observed share</th></tr></thead>
+                <tbody>
+                    @foreach (var entry in statistics.AgentTokens)
+                    {
+                        <tr @key="entry.AgentId"><th scope="row">@entry.Name</th><td>@Number(entry.Total)</td>
+                            <td>@Ratio(statistics.Tokens.Total is > 0 and var total ? (double)entry.Total / total : null)</td></tr>
+                    }
+                </tbody>
+            </table>
+        }
+    }
+</section>
+
+@code {
+    [Parameter] public ExecutionStatistics? Value { get; set; }
+    [Parameter] public StatisticsSnapshot? Snapshot { get; set; }
+    [Parameter] public DataOrigin Origin { get; set; }
+    [Parameter, EditorRequired] public WarningThresholds Thresholds { get; set; } = new();
+    [Parameter] public string? ProjectName { get; set; }
+    [Parameter] public bool ProjectSelected { get; set; }
+    [Parameter] public EventCallback<bool> ScopeChanged { get; set; }
+}

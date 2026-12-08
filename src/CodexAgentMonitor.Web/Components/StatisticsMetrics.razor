@@ -1,0 +1,48 @@
+@using static CodexAgentMonitor.Web.StatisticsText
+
+<dl class="statistics-metrics">
+    <dt>@SpanLabel</dt><dd>@Duration(Value.ObservedSpan, true)</dd>
+    <dt>Agents</dt><dd>@Number(Value.Agents)</dd>
+    <dt>Maximum depth</dt><dd>@Number(Value.Depth)</dd>
+    <dt>Peak active agents</dt><dd>@Number(Value.PeakConcurrency)</dd>
+    <dt>Mean active agents</dt><dd>@Mean(Value.MeanConcurrency, true)</dd>
+    <dt>Agent active time</dt><dd>@Duration(Value.Time.Active, Value.Time.ActiveEstimated)</dd>
+    <dt>Waiting time</dt><dd>@Duration(Value.Time.Waiting, Value.Time.WaitingEstimated)</dd>
+    <dt>Waiting share</dt><dd>@Ratio(Value.WaitingFraction, Value.Time.ActiveEstimated || Value.Time.WaitingEstimated)</dd>
+    <dt>Tool time</dt><dd>@Duration(Value.Time.Tool, Value.Time.ToolEstimated)</dd>
+    <dt>Model time</dt><dd>@Duration(Value.Time.Model, Value.Time.ModelEstimated)</dd>
+    <dt>Unknown activity</dt><dd>@Duration(Value.Time.Unknown, Value.Time.UnknownEstimated)</dd>
+    <dt>Mean operation</dt><dd>@Duration(Value.MeanOperation, Value.OperationEstimated)</dd>
+    <dt>Longest operation</dt><dd>@Duration(Value.LongestOperation, Value.OperationEstimated)</dd>
+    <dt>Longest observed gap</dt><dd>@Duration(Value.LongestGap, true)</dd>
+    <dt>Tool calls</dt><dd>@Number(Value.ToolCalls)</dd>
+    <dt>Unique tools</dt><dd>@Number(Value.UniqueTools)</dd>
+    <dt>Errors</dt><dd>@Number(Value.Errors)</dd>
+    <dt>Files read</dt><dd>@Number(Value.FilesRead)</dd>
+    <dt>Files changed</dt><dd>@Number(Value.FilesWritten)</dd>
+</dl>
+@if (Value.Time.Active.GetValueOrDefault() + Value.Time.Waiting.GetValueOrDefault() +
+    Value.Time.Unknown.GetValueOrDefault() > 0)
+{
+    <div class="statistics-time-bar" role="img" aria-label="Active, waiting and unknown activity time"
+         title="@($"Active {Duration(Value.Time.Active)}, waiting {Duration(Value.Time.Waiting)}, unknown {Duration(Value.Time.Unknown)}")">
+        <span class="statistics-time-active" style="flex-grow: @(Value.Time.Active ?? 0)"></span>
+        <span class="statistics-time-waiting" style="flex-grow: @(Value.Time.Waiting ?? 0)"></span>
+        <span class="statistics-time-unknown" style="flex-grow: @(Value.Time.Unknown ?? 0)"></span>
+    </div>
+}
+
+<h3>Token usage</h3>
+<dl class="statistics-metrics">
+    <dt>Input tokens</dt><dd>@Number(Value.Tokens.Input)</dd>
+    <dt>Cached input tokens</dt><dd>@Number(Value.Tokens.CachedInput)</dd>
+    <dt>Output tokens</dt><dd>@Number(Value.Tokens.Output)</dd>
+    <dt>Reasoning tokens</dt><dd>@Number(Value.Tokens.Reasoning)</dd>
+    <dt>Total tokens</dt><dd>@Number(Value.Tokens.Total)</dd>
+    <dt>Model requests</dt><dd>@Number(Value.ModelRequests)</dd>
+</dl>
+
+@code {
+    [Parameter, EditorRequired] public ExecutionStatistics Value { get; set; } = null!;
+    [Parameter, EditorRequired] public string SpanLabel { get; set; } = "";
+}

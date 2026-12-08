@@ -1,0 +1,21 @@
+.communication-list {
+    display: grid;
+    gap: .5rem;
+    list-style: none;
+    margin: .5rem 0;
+    padding: 0;
+}
+
+.interaction {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: .25rem .75rem;
+    width: 100%;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+
+.interaction span:last-child {
+    flex-basis: 100%;
+}

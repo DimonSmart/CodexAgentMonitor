@@ -1,0 +1,64 @@
+<section class="warning-settings" aria-labelledby="warning-settings-heading">
+    <h2 id="warning-settings-heading">Warning thresholds</h2>
+    <div class="warning-fields">
+        <label>Tool call duration (seconds)<input type="number" min="1" @bind="toolSeconds" disabled="@Disabled" /></label>
+        <label>Subagent wait duration (seconds)<input type="number" min="1" @bind="waitSeconds" disabled="@Disabled" /></label>
+        <label>Time without events (seconds)<input type="number" min="1" @bind="silenceSeconds" disabled="@Disabled" /></label>
+        <label>Matching exit errors per tool<input type="number" min="2" @bind="matchingErrors" disabled="@Disabled" /></label>
+        <label>Calls per tool<input type="number" min="1" @bind="toolCalls" disabled="@Disabled" /></label>
+        <label>Total tokens<input type="number" min="1" @bind="totalTokens" disabled="@Disabled" /></label>
+    </div>
+    <MudButton Variant="Variant.Outlined" OnClick="SaveAsync" Disabled="@Disabled">Save warning thresholds</MudButton>
+    <p role="status">@status</p>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public WarningThresholds Value { get; set; } = new();
+    [Parameter] public EventCallback<WarningThresholds> Saved { get; set; }
+
+    private int? toolSeconds;
+    private int? waitSeconds;
+    private int? silenceSeconds;
+    private int? matchingErrors;
+    private int? toolCalls;
+    private long? totalTokens;
+    private bool saving;
+    private string? status;
+    private bool Disabled => saving || !RendererInfo.IsInteractive;
+
+    protected override void OnInitialized()
+    {
+        toolSeconds = Value.ToolSeconds;
+        waitSeconds = Value.WaitSeconds;
+        silenceSeconds = Value.SilenceSeconds;
+        matchingErrors = Value.MatchingErrors;
+        toolCalls = Value.ToolCalls;
+        totalTokens = Value.TotalTokens;
+    }
+
+    private async Task SaveAsync()
+    {
+        var value = new WarningThresholds(toolSeconds ?? 0, waitSeconds ?? 0, silenceSeconds ?? 0,
+            matchingErrors ?? 0, toolCalls ?? 0, totalTokens ?? 0);
+        if (!value.IsValid)
+        {
+            status = "Enter positive whole numbers and at least two matching exit errors.";
+            return;
+        }
+
+        saving = true;
+        try
+        {
+            await Saved.InvokeAsync(value);
+            status = "Warning thresholds saved.";
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            status = "Unable to save warning thresholds. Try again.";
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+}

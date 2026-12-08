@@ -1,0 +1,106 @@
+<section aria-label="Agent tools">
+    @if (selected is { } choice)
+    {
+        <button type="button" @onclick="() => selected = null">Back to tools</button>
+        <h4>@Display(choice.Identity)</h4>
+        @if (choice.Activities.Count == 0)
+        {
+            <p class="quiet">Call details unavailable.</p>
+        }
+        @foreach (var call in choice.Activities.OrderByDescending(item => item.StartedAt))
+        {
+            <button type="button" @onclick="() => ActivitySelected.InvokeAsync(call)">@($"{Clock.Format(call.StartedAt)} · {call.Status ?? "N/A"} · {call.Id}")</button>
+        }
+    }
+    else
+    {
+        <table>
+            <thead><tr>
+                @foreach (var column in Columns)
+                {
+                    <th><button type="button" @onclick="() => Sort(column)">@column@(sort == column ? descending ? " ↓" : " ↑" : "")</button></th>
+                }
+            </tr></thead>
+            <tbody>
+                @foreach (var row in Rows())
+                {
+                    <tr>
+                        <td>
+                            @if (row.IsServer)
+                            {
+                                <button type="button" aria-expanded="@expanded.Contains(row.Name).ToString().ToLowerInvariant()" @onclick="() => Toggle(row.Name)">@row.Name</button>
+                            }
+                            else
+                            {
+                                <button type="button" @onclick="() => selected = row.Group">@row.Name</button>
+                            }
+                        </td>
+                        <td>@row.Group.Calls</td><td>@Duration(row.Group.Duration, row.Group.Estimated)</td>
+                        <td>@Duration(row.Group.MeanDuration, row.Group.Estimated)</td><td>@row.Group.Errors</td>
+                    </tr>
+                    @if (row.IsServer && expanded.Contains(row.Name))
+                    {
+                        @foreach (var method in Order(groups.Where(item => item.Identity.Server == row.Name)))
+                        {
+                            <tr><td>↳ <button type="button" @onclick="() => selected = method">@(method.Identity.Name ?? "N/A")</button></td>
+                                <td>@method.Calls</td><td>@Duration(method.Duration, method.Estimated)</td>
+                                <td>@Duration(method.MeanDuration, method.Estimated)</td><td>@method.Errors</td></tr>
+                        }
+                    }
+                }
+            </tbody>
+        </table>
+        @if (groups.Count == 0) { <p class="quiet">No observed tool calls.</p> }
+    }
+</section>
+
+@code {
+    [CascadingParameter] private WorkspaceClock Clock { get; set; } = null!;
+    [Parameter] public StatisticsSnapshot? Statistics { get; set; }
+    [Parameter, EditorRequired] public string AgentId { get; set; } = "";
+    [Parameter] public EventCallback<Activity> ActivitySelected { get; set; }
+
+    private static readonly string[] Columns = ["Tool", "Calls", "Total", "Average", "Errors"];
+    private IReadOnlyList<ToolCallGroup> groups = [];
+    private ToolCallGroup? selected;
+    private string sort = "Tool";
+    private bool descending;
+    private readonly HashSet<string> expanded = new(StringComparer.Ordinal);
+
+    protected override void OnParametersSet()
+    {
+        groups = Statistics?.AgentTools(AgentId) ?? [];
+        if (selected is { } previous)
+            selected = groups.FirstOrDefault(item => item.Identity == previous.Identity);
+    }
+
+    private IEnumerable<Row> Rows()
+    {
+        var standalone = groups.Where(item => item.Identity.Server is null).Select(item => new Row(Display(item.Identity), false, item));
+        var servers = groups.Where(item => item.Identity.Server is not null).GroupBy(item => item.Identity.Server!)
+            .Select(group => new Row(group.Key, true, new ToolCallGroup(new(group.Key, null),
+                group.SelectMany(item => item.Activities).ToArray(), group.Sum(item => item.Calls))));
+        var rows = standalone.Concat(servers);
+        return OrderRows(rows);
+    }
+    private IEnumerable<ToolCallGroup> Order(IEnumerable<ToolCallGroup> values) =>
+        OrderRows(values.Select(item => new Row(Display(item.Identity), false, item))).Select(item => item.Group);
+    private IEnumerable<Row> OrderRows(IEnumerable<Row> values)
+    {
+        IOrderedEnumerable<Row> ordered = sort switch
+        {
+            "Calls" => descending ? values.OrderByDescending(x => x.Group.Calls) : values.OrderBy(x => x.Group.Calls),
+            "Total" => descending ? values.OrderByDescending(x => x.Group.Duration) : values.OrderBy(x => x.Group.Duration),
+            "Average" => descending ? values.OrderByDescending(x => x.Group.MeanDuration) : values.OrderBy(x => x.Group.MeanDuration),
+            "Errors" => descending ? values.OrderByDescending(x => x.Group.Errors) : values.OrderBy(x => x.Group.Errors),
+            _ => descending ? values.OrderByDescending(x => x.Name, StringComparer.OrdinalIgnoreCase) : values.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+        };
+        return ordered.ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase);
+    }
+    private void Sort(string column) { descending = sort == column && !descending; sort = column; }
+    private void Toggle(string server) { if (!expanded.Add(server)) expanded.Remove(server); }
+    private static string Display(ToolIdentity identity) => identity.Name ?? "N/A";
+    private static string Duration(double? milliseconds, bool estimated) => milliseconds is { } value
+        ? $"{(estimated ? "≈" : "")}{value / 1000:0.###} s" : "N/A";
+    private sealed record Row(string Name, bool IsServer, ToolCallGroup Group);
+}

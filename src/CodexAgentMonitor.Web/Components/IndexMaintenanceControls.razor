@@ -1,0 +1,171 @@
+@inject LocalTelemetryIndex Index
+@inject IndexHistoryMaintenance Maintenance
+@inject DiagnosticsSettingsService Diagnostics
+@inject ILogger<IndexMaintenanceControls> Logger
+
+<section class="index-maintenance" aria-labelledby="index-maintenance-heading">
+    <h2 id="index-maintenance-heading">Diagnostics</h2>
+    <h3>Logging</h3>
+    <label>Log level
+        <select @bind="logLevel" disabled="@Disabled">
+            @foreach (var level in LogLevels) { <option value="@level">@level</option> }
+        </select>
+    </label>
+    <label><input type="checkbox" @bind="parserDiagnostics" disabled="@Disabled" /> Parser diagnostics</label>
+    <MudButton Variant="Variant.Outlined" OnClick="SaveDiagnosticsAsync" Disabled="@Disabled">Save diagnostics</MudButton>
+    <h3>Indexing state</h3>
+    @if (indexState is not null)
+    {
+        <p>Indexed sources: @indexState.Sources; indexed events: @indexState.Events; unknown events: @indexState.UnknownEvents.</p>
+        <p>Counts cover retained Codex index records. Unknown event types are grouped by fingerprint; their content is omitted.</p>
+        @if (unknownGroups.Count > 0)
+        {
+            <table><caption>Unknown event types (up to 100)</caption><thead><tr><th>Fingerprint</th><th>Events</th></tr></thead>
+                <tbody>@foreach (var group in unknownGroups) { <tr><td>@group.Fingerprint</td><td>@group.Count</td></tr> }</tbody>
+            </table>
+        }
+    }
+    <MudButton Variant="Variant.Outlined" OnClick="RefreshStateAsync" Disabled="@Disabled">Refresh indexing state</MudButton>
+    <h3>Codex index maintenance</h3>
+    <p>Rebuild from the original Codex journals. The journals are kept intact.</p>
+    <div class="index-maintenance-actions">
+        <MudButton Variant="Variant.Outlined" OnClick="ReindexSessionAsync" Disabled="@(Disabled || SessionId is null)">
+            Reindex selected session
+        </MudButton>
+        <MudButton Variant="Variant.Outlined" OnClick="RebuildAsync" Disabled="@Disabled">Rebuild index</MudButton>
+    </div>
+    <h3>History retention</h3>
+    <p>Remove sessions whose last recorded activity is older than this limit. Sessions with unknown activity dates
+        are kept. A session can reappear when Codex records new activity. Leave the field blank to keep history indefinitely.</p>
+    <div class="index-maintenance-actions">
+        <label for="history-retention-days">Days</label>
+        <input id="history-retention-days" type="text" inputmode="numeric" @bind="retentionDays" disabled="@Disabled" />
+        <MudButton Variant="Variant.Outlined" OnClick="SetRetentionAsync" Disabled="@Disabled">Save retention</MudButton>
+    </div>
+    <h3>Delete monitoring data</h3>
+    <p>Delete indexed Codex data and project customizations. Deleted sessions stay excluded if their journals are
+        discovered again. Collection continues for new sessions.</p>
+    <div class="index-maintenance-actions">
+        @if (confirmDelete)
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Error" OnClick="DeleteAsync" Disabled="@Disabled">
+                Confirm deletion
+            </MudButton>
+            <MudButton OnClick="CancelDelete" Disabled="@Disabled">Cancel</MudButton>
+        }
+        else
+        {
+            <MudButton Variant="Variant.Outlined" Color="Color.Error" OnClick="ConfirmDelete" Disabled="@Disabled">
+                Delete Codex monitoring data
+            </MudButton>
+        }
+    </div>
+    <p role="status">@status</p>
+</section>
+
+@code {
+    [Parameter] public string? SessionId { get; set; }
+
+    private static readonly string[] LogLevels = ["Verbose", "Debug", "Information", "Warning", "Error", "Fatal"];
+    private string logLevel = "Information";
+    private bool parserDiagnostics;
+    private IndexDiagnostics? indexState;
+    private IReadOnlyList<UnknownEventGroup> unknownGroups = [];
+    private bool busy;
+    private bool confirmDelete;
+    private string? retentionDays;
+    private string? status;
+    private bool Disabled => busy || !RendererInfo.IsInteractive;
+
+    protected override async Task OnInitializedAsync()
+    {
+        retentionDays = (await Index.ReadHistoryRetentionAsync())?.ToString(CultureInfo.InvariantCulture);
+        var preferences = await Diagnostics.ReadAsync();
+        logLevel = preferences.LogLevel;
+        parserDiagnostics = preferences.ParserDiagnostics;
+        await RefreshStateAsync();
+    }
+
+    private Task SaveDiagnosticsAsync() => RunAsync("Saving diagnostics�", async () =>
+    {
+        await Diagnostics.SaveAsync(new(logLevel, parserDiagnostics));
+        return "Diagnostics settings saved.";
+    });
+
+    private async Task RefreshStateAsync()
+    {
+        indexState = await Index.ReadIndexDiagnosticsAsync();
+        unknownGroups = await Index.ReadUnknownEventGroupsAsync();
+    }
+
+    private void ConfirmDelete() => confirmDelete = true;
+    private void CancelDelete() => confirmDelete = false;
+
+    private Task ReindexSessionAsync() => SessionId is { } id
+        ? RunAsync("Reindexing the selected session…", async () =>
+        {
+            var result = await Maintenance.RebuildAsync(id);
+            if (!result.Applied)
+                return "Reindexing could not restore the selected session from its journals. Existing history was kept.";
+            return result.SessionCount == 0
+                ? "The session was reindexed and removed under the history retention setting."
+                : "The selected session was reindexed.";
+        })
+        : Task.CompletedTask;
+
+    private Task RebuildAsync() => RunAsync("Rebuilding the Codex index…", async () =>
+    {
+        var result = await Maintenance.RebuildAsync(null);
+        return result.Applied
+            ? $"Index rebuilt. {Sessions(result.SessionCount)} retained."
+            : "Rebuilding could not recover all indexed events from the journals. Existing history was kept.";
+    });
+
+    private Task SetRetentionAsync()
+    {
+        int? days = null;
+        if (!string.IsNullOrWhiteSpace(retentionDays))
+        {
+            if (!int.TryParse(retentionDays, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ||
+                value is < 1 or > LocalTelemetryIndex.MaximumRetentionDays)
+            {
+                status = $"Enter a whole number from 1 to {LocalTelemetryIndex.MaximumRetentionDays}, or leave the field blank.";
+                return Task.CompletedTask;
+            }
+            days = value;
+        }
+
+        return RunAsync("Saving history retention…", async () =>
+            $"History retention saved. Removed {Sessions(await Maintenance.SetRetentionAsync(days))}.");
+    }
+
+    private Task DeleteAsync() => RunAsync("Deleting Codex monitoring data…", async () =>
+        $"Codex monitoring data deleted. Removed {Sessions(await Maintenance.DeleteAsync())}.");
+
+    private static string Sessions(int count) => count == 1 ? "1 session" : $"{count} sessions";
+
+    private async Task RunAsync(string pending, Func<Task<string>> operation)
+    {
+        if (busy)
+            return;
+
+        confirmDelete = false;
+        busy = true;
+        status = pending;
+        try
+        {
+            status = await operation();
+            await RefreshStateAsync();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or
+            Microsoft.Data.Sqlite.SqliteException or OperationCanceledException)
+        {
+            Logger.LogWarning("Codex index maintenance failed ({ErrorType})", exception.GetType().Name);
+            status = "Index maintenance could not finish. Existing history was kept.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

@@ -1,0 +1,211 @@
+@inject LocalTelemetryIndex Index
+
+<aside class="navigation" aria-label="Sessions">
+    <h2>Sessions</h2>
+    <div class="navigation-options">
+        <label>Sort <select @bind="sort" disabled="@(!RendererInfo.IsInteractive)">
+            <option value="@NavigationSort.LastActivity">Last activity</option>
+            <option value="@NavigationSort.Name">Name</option>
+        </select></label>
+        <label><input type="checkbox" @bind="showCompleted" disabled="@(!RendererInfo.IsInteractive)" /> Show completed</label>
+        @if (Sessions.Any(session => session.ProjectHidden))
+        {
+            <label><input type="checkbox" @bind="showHidden" disabled="@(!RendererInfo.IsInteractive)" /> Show hidden projects</label>
+        }
+    </div>
+
+    @if (error is not null)
+    {
+        <p role="alert">@error</p>
+    }
+
+    @{
+        var visible = VisibleProjects().ToArray();
+    }
+    @if (Sessions.Count == 0)
+    {
+        <p class="quiet">@(Origin == DataOrigin.Codex ? "No local sessions indexed yet." : "No simulations yet.")</p>
+    }
+    else if (visible.Length == 0)
+    {
+        <p class="quiet">No matching sessions.</p>
+    }
+
+    @foreach (var project in visible)
+    {
+        var expanded = !collapsed.Contains(project.Id);
+        <section @key="(project.Id ?? string.Empty)" class="navigation-project">
+            <div class="project-row">
+                <button type="button" class="project" title="@project.Path" aria-expanded="@(expanded ? "true" : "false")"
+                        disabled="@(!RendererInfo.IsInteractive)" @onclick="() => ToggleProject(project.Id)">
+                    <span aria-hidden="true">@(expanded ? "▾" : "▸")</span>
+                    <span class="agent-status @(project.ActiveSessions > 0 ? "running" : "")" aria-hidden="true"></span>
+                    <span class="project-name">@project.Name</span>
+                    <span class="project-count quiet">@ActiveText(project) active</span>
+                    @if (project.Hidden)
+                    {
+                        <span class="quiet">Hidden</span>
+                    }
+                </button>
+                @if (project.Id is { } id)
+                {
+                    <MudIconButton Icon="@Icons.Material.Filled.MoreHoriz" Size="Size.Small"
+                                   aria-label="@($"Manage {project.Name}")" aria-expanded="@(editingId == id ? "true" : "false")"
+                                   Disabled="@(!RendererInfo.IsInteractive || saving)" OnClick="() => ToggleManagement(project)" />
+                }
+            </div>
+
+            @if (project.Id is { } editingProjectId && editingProjectId == editingId)
+            {
+                var targets = MergeTargets(editingProjectId).ToArray();
+                <div class="project-editor" role="group" aria-label="@($"Manage {project.Name}")">
+                    <label>Project name <input @bind="projectName" @bind:event="oninput" /></label>
+                    <MudButton Size="Size.Small" Disabled="@(saving || string.IsNullOrWhiteSpace(projectName) || projectName.Trim() == project.Name)"
+                               OnClick="() => SaveAsync(() => Index.RenameProjectAsync(Origin, editingProjectId, projectName))">Rename</MudButton>
+                    <MudButton Size="Size.Small" Disabled="saving"
+                               OnClick="() => SaveAsync(() => Index.SetProjectHiddenAsync(Origin, editingProjectId, !project.Hidden))">
+                        @(project.Hidden ? "Restore project" : "Hide project")
+                    </MudButton>
+                    @if (targets.Length > 0 && !project.Hidden)
+                    {
+                        <label>Merge into <select @bind="mergeTarget">
+                            <option value="">Select project</option>
+                            @foreach (var target in targets)
+                            {
+                                <option value="@target.Id">@target.Name</option>
+                            }
+                        </select></label>
+                        <MudButton Size="Size.Small" Disabled="@(saving || !targets.Any(target => target.Id == mergeTarget))"
+                                   OnClick="() => SaveAsync(() => Index.MergeProjectsAsync(Origin, editingProjectId, mergeTarget))">Merge</MudButton>
+                    }
+                </div>
+            }
+
+            @if (expanded)
+            {
+                @foreach (var session in OrderSessions(project.MatchingSessions))
+                {
+                    <button @key="session.Id" type="button" title="@session.Worktree" class="session-link"
+                            disabled="@(!RendererInfo.IsInteractive)"
+                            aria-current="@(session.Id == SelectedId ? "true" : null)" @onclick="() => SessionSelected.InvokeAsync(session.Id)">
+                        <span class="session-name">@(session.Name ?? session.Id)</span>
+                        <span class="session-state quiet">
+                            <span>@(session.Status == AgentStatus.Unknown ? "N/A" : session.Status.ToString())</span>
+                            <span title="Last activity">@LastActivity(session)</span>
+                            @if (session.HasErrors is true)
+                            {
+                                <span class="session-errors">Errors</span>
+                            }
+                            else if (session.HasErrors is null)
+                            {
+                                <span>Errors N/A</span>
+                            }
+                        </span>
+                    </button>
+                }
+            }
+        </section>
+    }
+</aside>
+
+@code {
+    [CascadingParameter] private WorkspaceClock Clock { get; set; } = null!;
+    [Parameter] public DataOrigin Origin { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyList<SessionSummary> Sessions { get; set; } = [];
+    [Parameter] public string? SelectedId { get; set; }
+    [Parameter] public string Search { get; set; } = "";
+    [Parameter] public EventCallback<string> SessionSelected { get; set; }
+    [Parameter] public EventCallback ProjectsChanged { get; set; }
+
+    private enum NavigationSort { LastActivity, Name }
+    private NavigationSort sort;
+    private bool showCompleted = true;
+    private bool showHidden;
+    private readonly HashSet<string?> collapsed = [];
+    private string? editingId;
+    private string projectName = "";
+    private string mergeTarget = "";
+    private bool saving;
+    private string? error;
+
+    private IEnumerable<NavigationProject> VisibleProjects()
+    {
+        var query = Search.Trim();
+        bool Matches(string? value) => value?.Contains(query, StringComparison.OrdinalIgnoreCase) == true;
+        var projects = new List<NavigationProject>();
+        foreach (var group in Sessions.GroupBy(session => session.ProjectId))
+        {
+            var first = group.First();
+            if (first.ProjectHidden && !showHidden)
+                continue;
+            var matchesProject = query.Length == 0 || Matches(first.ProjectDisplayName) || Matches(first.WorkingDirectory);
+            var matching = group.Where(session => (showCompleted || !session.IsFinished) &&
+                (matchesProject || Matches(session.Name) || Matches(session.Id) || Matches(session.Worktree))).ToArray();
+            if (matching.Length == 0)
+                continue;
+            projects.Add(new(group.Key, first.ProjectDisplayName, first.WorkingDirectory, first.ProjectHidden,
+                group.Count(session => session.IsActive), group.Any(session => session.Status == AgentStatus.Unknown),
+                group.Max(session => session.LastObservedAt), matching));
+        }
+
+        return sort == NavigationSort.Name
+            ? projects.OrderBy(project => project.Name, StringComparer.CurrentCultureIgnoreCase)
+            : projects.OrderByDescending(project => project.LastObservedAt).ThenBy(project => project.Name, StringComparer.CurrentCultureIgnoreCase);
+    }
+
+    private IEnumerable<SessionSummary> OrderSessions(IEnumerable<SessionSummary> sessions)
+    {
+        var byState = sessions.OrderByDescending(session => session.IsActive).ThenBy(session => session.IsFinished);
+        return sort == NavigationSort.Name
+            ? byState.ThenBy(session => session.Name ?? session.Id, StringComparer.CurrentCultureIgnoreCase)
+            : byState.ThenByDescending(session => session.LastObservedAt);
+    }
+
+    private IEnumerable<(string Id, string Name)> MergeTargets(string sourceId) =>
+        Sessions.Where(session => session.ProjectId is not null && session.ProjectId != sourceId && !session.ProjectHidden)
+            .DistinctBy(session => session.ProjectId)
+            .Select(session => (Id: session.ProjectId!, Name: session.ProjectDisplayName))
+            .OrderBy(project => project.Name, StringComparer.CurrentCultureIgnoreCase);
+
+    private static string ActiveText(NavigationProject project) => (project.ActiveSessions, project.HasUnknownSessions) switch
+    {
+        (0, true) => "N/A",
+        (> 0, true) => $"{project.ActiveSessions}+",
+        _ => project.ActiveSessions.ToString()
+    };
+
+    private string LastActivity(SessionSummary session) => Clock.Format(session.LastObservedAt, precise: false);
+
+    private void ToggleProject(string? id)
+    {
+        if (!collapsed.Add(id))
+            collapsed.Remove(id);
+    }
+
+    private void ToggleManagement(NavigationProject project)
+    {
+        editingId = editingId == project.Id ? null : project.Id;
+        projectName = project.Name;
+        mergeTarget = "";
+        error = null;
+    }
+
+    private async Task SaveAsync(Func<Task<bool>> update)
+    {
+        saving = true;
+        try
+        {
+            var changed = await update();
+            error = changed ? null : "Project changed. Open its actions and try again.";
+            editingId = null;
+            await ProjectsChanged.InvokeAsync();
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private sealed record NavigationProject(string? Id, string Name, string? Path, bool Hidden,
+        int ActiveSessions, bool HasUnknownSessions, long? LastObservedAt, IReadOnlyList<SessionSummary> MatchingSessions);
+}

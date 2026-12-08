@@ -1,0 +1,8 @@
+{"timestamp":"2026-12-01T10:00:00.000Z","type":"session_meta","payload":{"id":"desktop-root","session_id":"desktop-root","cwd":"/example/desktop","originator":"Codex Desktop","cli_version":"0.173.0-alpha.4.1","source":"vscode","future_metadata":true}}
+{"timestamp":"2026-12-01T10:00:01.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"root-turn","started_at":1796119201}}
+{"timestamp":"2026-12-01T10:00:06.010Z","type":"event_msg","payload":{"type":"item_completed","thread_id":"desktop-root","turn_id":"root-turn","started_at_ms":1796119203000,"completed_at_ms":1796119206000,"item":{"type":"CollabAgentToolCall","id":"call_wait","tool":"wait","status":"completed","sender_thread_id":"desktop-root","receiver_thread_ids":["desktop-worker"]}}}
+{"timestamp":"2026-12-01T10:00:02.900Z","type":"response_item","payload":{"type":"function_call","name":"wait_agent","call_id":"call_wait","arguments":"{}"}}
+{"timestamp":"2026-12-01T10:00:06.140Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_wait","output":"example"}}
+{"timestamp":"2026-12-01T10:00:06.145Z","type":"new_example_type","payload":{"new_field":true}}
+{"timestamp":"2026-12-01T10:00:07.090Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"root-turn","started_at":1796119201,"completed_at":1796119207,"error":null}}
+

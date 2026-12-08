@@ -1,0 +1,64 @@
+@inject IJSRuntime JS
+
+<div class="tool-call-content" role="group" aria-label="@Label">
+    <h4>@Label</h4>
+    @if (Content is null)
+    {
+        <span class="quiet">N/A</span>
+    }
+    else
+    {
+        <pre class="event-original">@Content.Substring(offset, Math.Min(PreviewSize, Content.Length - offset))</pre>
+        <div class="event-actions">
+            @if (Content.Length > PreviewSize)
+            {
+                <MudButton Disabled="@(offset == 0)" OnClick="Previous">Previous section</MudButton>
+                <MudButton Disabled="@(offset + PreviewSize >= Content.Length)" OnClick="Next">Next section</MudButton>
+            }
+            @if (Copyable)
+            {
+                <MudButton Variant="Variant.Outlined" OnClick="CopyAsync">Copy @Label.ToLowerInvariant()</MudButton>
+            }
+        </div>
+        @if (copyStatus is not null)
+        {
+            <p class="quiet" role="status">@copyStatus</p>
+        }
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public string? Content { get; set; }
+    [Parameter] public bool Copyable { get; set; }
+
+    private const int PreviewSize = 32_000;
+    private string? previousContent;
+    private int offset;
+    private string? copyStatus;
+
+    protected override void OnParametersSet()
+    {
+        if (Content == previousContent)
+            return;
+        previousContent = Content;
+        offset = 0;
+        copyStatus = null;
+    }
+
+    private void Previous() => offset -= PreviewSize;
+    private void Next() => offset += PreviewSize;
+
+    private async Task CopyAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", Content);
+            copyStatus = $"{Label} copied.";
+        }
+        catch (JSException)
+        {
+            copyStatus = "Clipboard unavailable.";
+        }
+    }
+}

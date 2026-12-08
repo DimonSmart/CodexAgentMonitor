@@ -1,0 +1,32 @@
+<MudThemeProvider @ref="provider" IsDarkMode="@(Theme == WorkspaceTheme.Dark || Theme == WorkspaceTheme.System && systemDark)"
+                  ObserveSystemDarkModeChange="@(Theme == WorkspaceTheme.System)" DefaultScrollbar="true" />
+
+@code {
+    [Parameter] public WorkspaceTheme Theme { get; set; }
+
+    private MudThemeProvider? provider;
+    private bool systemDark = true;
+    private WorkspaceTheme? renderedTheme;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (provider is not { } themeProvider)
+            return;
+
+        var refresh = Theme == WorkspaceTheme.System && renderedTheme != Theme;
+        renderedTheme = Theme;
+        if (firstRender)
+            await themeProvider.WatchSystemDarkModeAsync(SystemChangedAsync);
+        if (refresh)
+            await SystemChangedAsync(await themeProvider.GetSystemDarkModeAsync());
+    }
+
+    private Task SystemChangedAsync(bool dark) => InvokeAsync(() =>
+    {
+        if (systemDark == dark)
+            return;
+
+        systemDark = dark;
+        StateHasChanged();
+    });
+}

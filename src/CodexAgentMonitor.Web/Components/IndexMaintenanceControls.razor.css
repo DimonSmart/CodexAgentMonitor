@@ -1,0 +1,35 @@
+.index-maintenance {
+    padding: 1rem;
+    max-width: 46rem;
+}
+
+.index-maintenance h2,
+.index-maintenance h3 {
+    font-size: 1rem;
+    margin: 0 0 .4rem;
+}
+
+.index-maintenance h3 {
+    margin-top: 1rem;
+}
+
+.index-maintenance p {
+    margin: 0 0 .5rem;
+}
+
+.index-maintenance-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .5rem;
+    margin-bottom: .75rem;
+}
+
+.index-maintenance input {
+    width: 7rem;
+    background: transparent;
+    color: inherit;
+    border: 1px solid currentColor;
+    border-radius: .25rem;
+    padding: .3rem;
+}

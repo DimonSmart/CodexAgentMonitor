@@ -1,0 +1,8 @@
+{"timestamp":"2026-12-01T10:00:00.001Z","type":"session_meta","payload":{"id":"cli-example","timestamp":"2026-12-01T10:00:00Z","cwd":"/example/cli","originator":"codex_exec","cli_version":"0.163.0","source":"exec","history_mode":"paginated"}}
+{"timestamp":"2026-12-01T10:00:01.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-cli-1","started_at":1796119201}}
+{"timestamp":"2026-12-01T10:00:01.010Z","type":"turn_context","payload":{"turn_id":"turn-cli-1","model":"example-model","effort":"medium","cwd":"/example/cli"}}
+{"timestamp":"2026-12-01T10:00:01.700Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"call_cli_a","arguments":"{\"cmd\":\"echo example\"}"}}
+{"timestamp":"2026-12-01T10:00:02.500Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_cli_a","output":"example"}}
+{"timestamp":"2026-12-01T10:00:02.700Z","type":"token_usage_record","payload":{"response_id":"response-cli-1","turn_id":"turn-cli-1","thread_id":"cli-example","usage":{"total_tokens":0}}}
+{"timestamp":"2026-12-01T10:00:03.050Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-cli-1","started_at":1796119201,"completed_at":1796119203,"error":null}}
+

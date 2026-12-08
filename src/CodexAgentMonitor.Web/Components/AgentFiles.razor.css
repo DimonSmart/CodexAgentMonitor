@@ -1,0 +1,15 @@
+.agent-files table {
+    width: 100%;
+}
+
+.file-path {
+    overflow-wrap: anywhere;
+}
+
+.file-conflict {
+    display: block;
+    color: var(--mud-palette-warning-text);
+    background: var(--mud-palette-warning);
+    width: fit-content;
+    padding: 0 0.25rem;
+}

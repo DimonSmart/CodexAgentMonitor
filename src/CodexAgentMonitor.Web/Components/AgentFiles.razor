@@ -1,0 +1,118 @@
+@using CodexAgentMonitor.Collector
+@inject LocalTelemetryIndex Index
+
+<section class="agent-files" aria-label="Agent files">
+    @if (rows.Count == 0)
+    {
+        <p class="quiet">No confirmed file operations.</p>
+    }
+    else
+    {
+        <table>
+            <thead>
+                <tr><th>Path</th><th>Type</th><th>Operations</th><th>Last interaction</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var row in rows)
+                {
+                    var key = (row.Path, row.Kind);
+                    <tr @key="key">
+                        <td class="file-path">
+                            @EventRedaction.Text(row.Path)
+                            @if (row.PotentialConflict)
+                            {
+                                <span class="file-conflict">Potential conflict</span>
+                            }
+                            @if (row.Changes.Count > 0)
+                            {
+                                <button type="button" aria-expanded="@(expanded == key ? "true" : "false")"
+                                        @onclick="() => Toggle(key)">Changes</button>
+                            }
+                        </td>
+                        <td>@row.Kind</td>
+                        <td>@row.Count</td>
+                        <td>@(row.LastInteractionEstimated ? "≈ " : "")@Clock.Format(row.LastInteractionAt)</td>
+                    </tr>
+                    @if (expanded == key)
+                    {
+                        <tr>
+                            <td colspan="4">
+                                @foreach (var change in row.Changes)
+                                {
+                                    <button type="button" aria-pressed="@(selectedEvent == change.EventId ? "true" : "false")"
+                                            @onclick="() => LoadChangeAsync(change)">View change @Clock.Format(change.ObservedAt)</button>
+                                }
+                                @if (loading)
+                                {
+                                    <p class="quiet" role="status">Loading change…</p>
+                                }
+                                else if (selectedEvent is not null)
+                                {
+                                    @if (moveTo is { } destination)
+                                    {
+                                        <p class="file-path">Moved to @destination</p>
+                                    }
+                                    @if (changeContent is not null || moveTo is null)
+                                    {
+                                        <ToolCallContent @key="selectedEvent" Label="File change" Content="@changeContent" />
+                                    }
+                                }
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    }
+</section>
+
+@code {
+    [CascadingParameter] private WorkspaceClock Clock { get; set; } = null!;
+    [Parameter] public DataOrigin Origin { get; set; }
+    [Parameter, EditorRequired] public string SessionId { get; set; } = "";
+    [Parameter, EditorRequired] public string AgentId { get; set; } = "";
+    [Parameter] public StatisticsSnapshot? Statistics { get; set; }
+
+    private StatisticsSnapshot? snapshot;
+    private IReadOnlyList<FileOperationSummary> rows = [];
+    private (string Path, FileOperationKind Kind)? expanded;
+    private string? selectedEvent;
+    private string? changeContent;
+    private string? moveTo;
+    private bool loading;
+    private int loadVersion;
+
+    protected override void OnParametersSet()
+    {
+        if (snapshot == Statistics)
+            return;
+
+        snapshot = Statistics;
+        rows = snapshot?.AgentFiles(AgentId) ?? [];
+        if (expanded is { } key && !rows.Any(row => (row.Path, row.Kind) == key && row.Changes.Count > 0))
+            Toggle(key);
+    }
+
+    private void Toggle((string Path, FileOperationKind Kind) key)
+    {
+        expanded = expanded == key ? null : key;
+        selectedEvent = null;
+        loading = false;
+        loadVersion++;
+    }
+
+    private async Task LoadChangeAsync(ObservedFileOperation operation)
+    {
+        selectedEvent = operation.EventId;
+        loading = true;
+        var version = ++loadVersion;
+        var json = await Index.ReadOriginalEventAsync(Origin, SessionId, AgentId, operation.EventId);
+        if (version != loadVersion)
+            return;
+
+        var change = json is null ? null : CodexFileChange.Read(json, operation.Access.Path);
+        changeContent = change?.Content is { } content ? EventRedaction.TextOrJson(content) : null;
+        moveTo = change?.MoveTo is { } path ? EventRedaction.Text(path) : null;
+        loading = false;
+    }
+}

@@ -1,0 +1,6 @@
+.warning-settings { padding: .75rem; }
+.warning-settings h2 { font-size: 1rem; margin: 0 0 .5rem; }
+.warning-fields { display: flex; flex-wrap: wrap; gap: .75rem; margin-bottom: .75rem; }
+.warning-fields label { display: grid; gap: .25rem; }
+.warning-fields input { width: 10rem; }
+.warning-settings p { margin: .25rem 0 0; }

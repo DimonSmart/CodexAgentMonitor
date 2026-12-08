@@ -1,0 +1,197 @@
+@using CodexAgentMonitor.Collector
+@inject LocalTelemetryIndex Index
+
+<section class="communication" aria-label="Communication">
+    <h3>Communication</h3>
+    @if (rows.Count == 0)
+    {
+        <p class="quiet">No recorded agent interactions.</p>
+    }
+    else
+    {
+        <ul class="communication-list">
+            @foreach (var entry in rows.Skip(page * PageSize).Take(PageSize))
+            {
+                var active = selected == Key(entry);
+                <li @key="Key(entry)">
+                    <button class="interaction" type="button" aria-expanded="@(active ? "true" : "false")"
+                            @onclick="() => SelectAsync(entry)">
+                        <strong>@Label(entry.Details.Kind)</strong>
+                        <span class="quiet">@Clock.Format(entry.At)</span>
+                        <span>@Display(entry.Details.Initiator) → @DisplayRecipients(entry.Details.Recipients)</span>
+                    </button>
+                    @if (active)
+                    {
+                        <dl>
+                            <dt>Initiator</dt><dd>@Display(entry.Details.Initiator)</dd>
+                            <dt>Recipients</dt><dd>@DisplayRecipients(entry.Details.Recipients)</dd>
+                            @if (entry.RelatedAgentId is { } subject && !entry.Details.Recipients.Contains(subject))
+                            {
+                                <dt>Related agent</dt><dd>@Display(subject)</dd>
+                            }
+                            <dt>Status</dt><dd>@Display(entry.Status)</dd>
+                        </dl>
+                        @if (loading)
+                        {
+                            <p role="status" class="quiet">Loading interaction…</p>
+                        }
+                        else
+                        {
+                            <ToolCallContent @key="(selected, 0)" Label="@(entry.Details.Kind is CommunicationKind.Spawn or CommunicationKind.TaskAssignment ? "Task" : "Message")"
+                                             Content="@message" />
+                            <ToolCallContent @key="(selected, 1)" Label="Result" Content="@result" />
+                        }
+                    }
+                </li>
+            }
+        </ul>
+        @if (rows.Count > PageSize)
+        {
+            <div class="event-actions">
+                <MudButton Disabled="@(page == 0)" OnClick="Previous">Previous interactions</MudButton>
+                <MudButton Disabled="@((page + 1) * PageSize >= rows.Count)" OnClick="Next">Next interactions</MudButton>
+            </div>
+        }
+    }
+</section>
+
+@code {
+    [CascadingParameter] private WorkspaceClock Clock { get; set; } = null!;
+    [Parameter] public DataOrigin Origin { get; set; }
+    [Parameter, EditorRequired] public string SessionId { get; set; } = "";
+    [Parameter] public string? AgentId { get; set; }
+    [Parameter] public long Revision { get; set; }
+    [Parameter] public EventCallback<SessionCommunication> ShowTimeline { get; set; }
+
+    private const int PageSize = 20;
+    private int page;
+    private int contentRequest;
+    private long? loadedRevision;
+    private IReadOnlyList<SessionCommunication> rows = [];
+    private (string Agent, string Id)? selected;
+    private string? message;
+    private string? result;
+    private bool loading;
+    private string? requestedContentVersion;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loadedRevision == Revision)
+            return;
+
+        var revision = Revision;
+        loadedRevision = revision;
+        var updated = await Index.ListCommunicationAsync(Origin, SessionId, AgentId);
+        if (loadedRevision != revision)
+            return;
+
+        rows = updated;
+        page = Math.Min(page, Math.Max(0, (rows.Count - 1) / PageSize));
+        if (selected is { } key)
+        {
+            var index = Array.FindIndex(updated.ToArray(), row => Key(row) == key);
+            if (index >= 0)
+            {
+                page = index / PageSize;
+                var entry = updated[index];
+                if (requestedContentVersion != entry.ContentVersion)
+                    await LoadContentAsync(entry);
+            }
+            else
+                ClearSelection();
+        }
+    }
+
+    private async Task SelectAsync(SessionCommunication entry)
+    {
+        selected = Key(entry);
+        var content = LoadContentAsync(entry);
+        if (entry.CanShowOnTimeline)
+            await ShowTimeline.InvokeAsync(entry);
+        await content;
+    }
+
+    private async Task LoadContentAsync(SessionCommunication entry)
+    {
+        var request = ++contentRequest;
+        requestedContentVersion = entry.ContentVersion;
+        loading = true;
+        var info = entry.Details;
+        var taskOrMessage = info.Message;
+        var received = info.Result;
+        if (Origin == DataOrigin.Codex)
+        {
+            if (entry.Id.StartsWith("operation:", StringComparison.Ordinal))
+            {
+                var parts = await Index.ReadActivityOriginalsAsync(Origin, SessionId, entry.AgentId, entry.Id, includeLarge: true);
+                foreach (var part in parts.Where(part => part.Json is not null))
+                {
+                    if (request != contentRequest)
+                        return;
+                    var content = CodexCommunicationContent.Read(part.Json!);
+                    taskOrMessage ??= content.Message;
+                    if (part.SourceType is "response_item/function_call_output" or "response_item/custom_tool_call_output")
+                        received = content.Result ?? received;
+                    else
+                        received ??= content.Result;
+                }
+            }
+            else if (await Index.ReadOriginalEventAsync(Origin, SessionId, entry.AgentId, entry.EventId) is { } json)
+            {
+                var content = CodexCommunicationContent.Read(json);
+                taskOrMessage = content.Message;
+                received = content.Result;
+            }
+        }
+
+        if (request != contentRequest)
+            return;
+        message = Redact(taskOrMessage);
+        result = Redact(received);
+        loading = false;
+    }
+
+    private void ClearSelection()
+    {
+        contentRequest++;
+        selected = null;
+        requestedContentVersion = null;
+        loading = false;
+    }
+
+    private void Previous()
+    {
+        page--;
+        ClearSelection();
+    }
+
+    private void Next()
+    {
+        page++;
+        ClearSelection();
+    }
+
+    private static (string Agent, string Id) Key(SessionCommunication entry) =>
+        (entry.AgentId, entry.Id);
+
+    private static string? Redact(string? value) => value is null ? null : EventRedaction.TextOrJson(value);
+    private static string Display(string? value) => Redact(value) ?? "N/A";
+    private static string DisplayRecipients(IReadOnlyList<string> values) =>
+        values.Count == 0 ? "N/A" : string.Join(", ", values.Select(Display));
+
+    private static string Label(CommunicationKind kind) => kind switch
+    {
+        CommunicationKind.Spawn => "Spawn",
+        CommunicationKind.TaskAssignment => "Task assignment",
+        CommunicationKind.Message => "Message",
+        CommunicationKind.Result => "Result",
+        CommunicationKind.Wait => "Wait",
+        CommunicationKind.Close => "Close",
+        CommunicationKind.Resume => "Resume",
+        CommunicationKind.Interrupt => "Interrupt",
+        CommunicationKind.AgentStarted => "Subagent started",
+        CommunicationKind.AgentTaskCompleted => "Subagent task completed",
+        CommunicationKind.AgentInteraction => "Subagent interaction",
+        _ => "N/A"
+    };
+}

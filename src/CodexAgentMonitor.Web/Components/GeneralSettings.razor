@@ -1,0 +1,68 @@
+<section class="general-settings" aria-labelledby="general-settings-heading">
+    <h2 id="general-settings-heading">General</h2>
+    <div class="general-fields">
+        <label>
+            Theme
+            <select @bind="theme" disabled="@Disabled">
+                <option value="@WorkspaceTheme.Dark">Dark</option>
+                <option value="@WorkspaceTheme.Light">Light</option>
+                <option value="@WorkspaceTheme.System">System</option>
+            </select>
+        </label>
+        <label>
+            Default session view
+            <select @bind="view" disabled="@Disabled">
+                <option value="@SessionView.Timeline">Timeline</option>
+                <option value="@SessionView.Events">Events</option>
+                <option value="@SessionView.Statistics">Statistics</option>
+            </select>
+        </label>
+        <label>
+            Time format
+            <select @bind="format" disabled="@Disabled">
+                <option value="@ClockFormat.TwentyFourHour">24-hour</option>
+                <option value="@ClockFormat.TwelveHour">12-hour</option>
+            </select>
+        </label>
+        <label class="launch-browser">
+            <input type="checkbox" @bind="launchBrowser" disabled="@Disabled" />
+            Open browser on startup
+        </label>
+    </div>
+    <MudButton Variant="Variant.Outlined" OnClick="SaveAsync" Disabled="@Disabled">Save general settings</MudButton>
+    <p role="status">@status</p>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public GeneralPreferences Value { get; set; } = new();
+    [Parameter] public EventCallback<GeneralPreferences> Saved { get; set; }
+
+    private WorkspaceTheme theme;
+    private SessionView view;
+    private ClockFormat format;
+    private bool launchBrowser;
+    private bool saving;
+    private string? status;
+    private bool Disabled => saving || !RendererInfo.IsInteractive;
+
+    protected override void OnInitialized() =>
+        (theme, launchBrowser, view, format) = Value;
+
+    private async Task SaveAsync()
+    {
+        saving = true;
+        try
+        {
+            await Saved.InvokeAsync(new GeneralPreferences(theme, launchBrowser, view, format));
+            status = "General settings saved.";
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            status = "Unable to save General settings. Try again.";
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+}

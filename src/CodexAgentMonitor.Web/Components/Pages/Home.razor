@@ -1,0 +1,514 @@
+@page "/"
+@implements IDisposable
+@inject LocalTelemetryIndex Index
+@inject SimulationPlayback Playback
+
+<PageTitle>Codex Agent Monitor</PageTitle>
+
+<WorkspaceThemeProvider Theme="preferences.Theme" />
+<div class="workspace" data-theme="@preferences.Theme.ToString().ToLowerInvariant()">
+    <header class="topbar">
+        <h1>Codex Agent Monitor</h1>
+        <span class="monitor-status"><span aria-hidden="true"></span>@(origin == DataOrigin.Codex ? "Watching Codex logs" : "Simulation mode")</span>
+        @if (SelectedSession is { } current)
+        {
+            <span class="workspace-selection quiet" title="@SelectionText(current)">@SelectionText(current)</span>
+        }
+        <input type="search" class="workspace-search" aria-label="Search projects and sessions" placeholder="Search projects and sessions"
+               @bind="navigationSearch" @bind:event="oninput" disabled="@(!RendererInfo.IsInteractive)" />
+        <MudButton Variant="@(dashboard ? Variant.Filled : Variant.Text)" Disabled="@(!RendererInfo.IsInteractive)" OnClick="ShowDashboard">Dashboard</MudButton>
+        <MudButton Variant="@(settings ? Variant.Filled : Variant.Text)"
+                   Disabled="@(!RendererInfo.IsInteractive)" OnClick="ToggleSettings">Settings</MudButton>
+        <div class="top-actions" aria-label="Telemetry source">
+            <MudButton Variant="@(origin == DataOrigin.Codex ? Variant.Filled : Variant.Text)"
+                       Disabled="@(!RendererInfo.IsInteractive)" OnClick="ShowCodex">Codex</MudButton>
+            <MudButton Variant="@(origin == DataOrigin.Simulation ? Variant.Filled : Variant.Text)"
+                       Disabled="@(!RendererInfo.IsInteractive)" OnClick="ShowSimulation">Simulation</MudButton>
+        </div>
+    </header>
+
+    <CascadingValue Value="clock">
+        <div class="workspace-content">
+            <WorkspacePanel Side="WorkspaceSide.Navigation">
+                <ProjectNavigation @key="origin" Origin="origin" Sessions="sessions" SelectedId="@selectedId"
+                                   Search="@navigationSearch" SessionSelected="SelectSessionAsync" ProjectsChanged="ReloadProjectsAsync" />
+            </WorkspacePanel>
+
+            <main>
+                @if (origin == DataOrigin.Simulation)
+                {
+                    <SimulationControls Started="OnSimulationStartedAsync" />
+                }
+
+                @if (settings)
+                {
+                    <div class="workspace-settings">
+                        <GeneralSettings Value="preferences" Saved="SavePreferencesAsync" />
+                        <TimelineSettings Value="timelinePreferences" Saved="SaveTimelinePreferencesAsync" />
+                        <WarningSettings Value="warningThresholds" Saved="SaveWarningThresholdsAsync" />
+                        @if (origin == DataOrigin.Codex)
+                        {
+                            <TelemetrySettings />
+                            <IndexMaintenanceControls SessionId="@selectedId" />
+                        }
+                    </div>
+                }
+                else if (dashboard)
+                {
+                    <ProjectsDashboard @key="origin" Origin="origin" Sessions="sessions" Revision="revision" Changes="dashboardChanges"
+                                       Thresholds="warningThresholds" SessionSelected="SelectSessionAsync" />
+                }
+                else if (SelectedSession is { } selected)
+                {
+                    <div class="session-header">
+                        <h2>@(selected.Name ?? selected.Id)</h2>
+                        <span class="quiet">@(selected.Status == AgentStatus.Unknown ? "N/A" : selected.Status.ToString())</span>
+                        <div class="session-tabs" aria-label="Session views">
+                            <MudButton Variant="@(view == SessionView.Timeline ? Variant.Filled : Variant.Text)"
+                                       Disabled="@(!RendererInfo.IsInteractive)" OnClick="ShowTimeline">Timeline</MudButton>
+                            <MudButton Variant="@(view == SessionView.Events ? Variant.Filled : Variant.Text)"
+                                       Disabled="@(!RendererInfo.IsInteractive)" OnClick="ShowEvents">Events</MudButton>
+                            <MudButton Variant="@(view == SessionView.Statistics ? Variant.Filled : Variant.Text)"
+                                       Disabled="@(!RendererInfo.IsInteractive)" OnClick="ShowStatistics">Statistics</MudButton>
+                        </div>
+                    </div>
+                    <div class="session-summary quiet" aria-label="Session statistics">
+                        <span>Duration @CurrentTurnDuration()</span>
+                        <span>@StatisticsText.Number(sessionStatistics?.Agents) agents</span>
+                        <span>@StatisticsText.Number(sessionStatistics?.ToolCalls) tool calls</span>
+                        <span>@StatisticsText.Number(sessionStatistics?.Errors) errors</span>
+                        <span>@StatisticsText.Number(sessionStatistics?.Tokens.Total) tokens</span>
+                    </div>
+                    @if (view == SessionView.Statistics)
+                    {
+                        <SessionStatistics Value="@(showProject ? projectStatistics : sessionStatistics)" ProjectSelected="showProject"
+                                           Snapshot="@(showProject ? projectStatisticsSnapshot : statisticsSnapshot)"
+                                           Origin="origin" Thresholds="warningThresholds"
+                                           ProjectName="@(selected.ProjectId is not null ? selected.ProjectDisplayName : null)"
+                                           ScopeChanged="SelectStatisticsScopeAsync" />
+                    }
+                    else if (view == SessionView.Events)
+                    {
+                        <WarningList Snapshot="statisticsSnapshot" Statistics="sessionStatistics" Origin="origin" Thresholds="warningThresholds" Compact="true" />
+                        <SessionEvents @key="(origin, selected.Id)" Origin="origin" SessionId="@selected.Id" Agents="agents"
+                                       Revision="eventRevision" Selected="selectedEvent" EventSelected="SelectEvent" />
+                    }
+                    else
+                    {
+                        <WarningList Snapshot="statisticsSnapshot" Statistics="sessionStatistics" Origin="origin" Thresholds="warningThresholds" Compact="true" />
+                        <SessionTimeline @key="(origin, selected.Id)" Origin="origin" Session="selected" Agents="agents"
+                                         Revision="revision" ChangedAgents="changedAgents" Preferences="timelinePreferences"
+                                         SelectedAgentId="@(timelineFocus?.Activity.AgentId ?? selectedAgentId)"
+                                         SelectedActivityId="@(timelineFocus?.Activity.Id ?? selectedActivityId)"
+                                         SelectedActivity="@(timelineFocus?.Activity ?? selectedActivity)" Focus="timelineFocus"
+                                         AgentSelected="SelectAgent" ActivitySelected="SelectActivityAsync" EventSelected="SelectEvent" />
+                    }
+                }
+                else
+                {
+                    <div class="session-header"><h2>Timeline</h2></div>
+                    <p class="empty">@(origin == DataOrigin.Codex ? "Timeline is available once a session is indexed." : "Start the scenario to watch its agents work.")</p>
+                }
+            </main>
+            <WorkspacePanel Side="WorkspaceSide.Inspector">
+                <Inspector Session="SelectedSession" Agents="agents"
+                           SelectedAgentId="@selectedAgentId" SelectedActivity="selectedActivity" Origin="origin"
+                           SelectedEvent="selectedEvent" ShowTimeline="ShowEventOnTimelineAsync" EventRevision="eventRevision"
+                           ShowCommunicationOnTimeline="ShowCommunicationOnTimelineAsync"
+                           Statistics="statisticsSnapshot" Thresholds="warningThresholds" ActivitySelected="SelectActivityAsync" />
+            </WorkspacePanel>
+        </div>
+    </CascadingValue>
+</div>
+
+@code {
+    private DataOrigin origin;
+    private bool dashboard;
+    private bool settings;
+    private void ToggleSettings() => settings = !settings;
+    private void ShowDashboard()
+    {
+        settings = false;
+        dashboard = true;
+    }
+    private IReadOnlyList<SessionSummary> sessions = [];
+    private SessionSummary? SelectedSession => sessions.FirstOrDefault(session => session.Id == selectedId);
+    private string navigationSearch = "";
+    private IReadOnlyList<AgentSummary> agents = [];
+    private string? selectedId;
+    private string? selectedAgentId;
+    private string? selectedActivityId;
+    private Activity? selectedActivity;
+    private TimelineFocus? timelineFocus;
+    private int navigationVersion;
+    private SessionEvent? selectedEvent;
+    private GeneralPreferences preferences = new();
+    private WarningThresholds warningThresholds = new();
+    private TimelinePreferences timelinePreferences = new();
+    private WorkspaceClock clock = new(ClockFormat.TwentyFourHour);
+    private SessionView view;
+    private bool showProject;
+    private StatisticsSnapshot? statisticsSnapshot;
+    private ExecutionStatistics? sessionStatistics;
+    private ExecutionStatistics? projectStatistics;
+    private StatisticsSnapshot? projectStatisticsSnapshot;
+    private (DataOrigin Origin, string? SessionId)? statisticsSelection;
+    private long revision;
+    private IReadOnlyList<IndexUpdate> dashboardChanges = [];
+    private long eventRevision;
+    private int loadVersion;
+    private string? pendingSessionId;
+    private bool disposed;
+    private readonly ConcurrentDictionary<IndexUpdate, byte> pending = new();
+    private IReadOnlySet<string> changedAgents = new HashSet<string>();
+    private int refreshPending;
+    private readonly CancellationTokenSource clockStop = new();
+
+    private string CurrentTurnDuration()
+    {
+        if (selectedId is null || statisticsSnapshot is null)
+            return "N/A";
+        var now = origin == DataOrigin.Simulation ? Playback.CurrentTime(selectedId) : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var duration = statisticsSnapshot.CurrentTurnDuration(selectedId, now);
+        return StatisticsText.Duration(duration.Milliseconds, duration.Confidence == Confidence.Estimated);
+    }
+
+    private async Task RefreshClockAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(clockStop.Token))
+                await InvokeAsync(StateHasChanged);
+        }
+        catch (OperationCanceledException) when (clockStop.IsCancellationRequested) { }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        ApplyPreferences(await Index.ReadGeneralPreferencesAsync());
+        warningThresholds = await Index.ReadWarningThresholdsAsync();
+        timelinePreferences = await Index.ReadTimelinePreferencesAsync();
+        view = preferences.DefaultSessionView;
+        Index.Updated += OnIndexUpdated;
+        _ = RefreshClockAsync();
+        await LoadAsync();
+    }
+
+    private async Task SavePreferencesAsync(GeneralPreferences value)
+    {
+        await Index.SaveGeneralPreferencesAsync(value);
+        if (preferences.DefaultSessionView != value.DefaultSessionView)
+        {
+            view = value.DefaultSessionView;
+            showProject = false;
+        }
+        ApplyPreferences(value);
+    }
+
+    private async Task SaveTimelinePreferencesAsync(TimelinePreferences value)
+    {
+        await Index.SaveTimelinePreferencesAsync(value);
+        timelinePreferences = value;
+    }
+
+    private async Task SaveWarningThresholdsAsync(WarningThresholds value)
+    {
+        await Index.SaveWarningThresholdsAsync(value);
+        warningThresholds = value;
+    }
+
+    private void ApplyPreferences(GeneralPreferences value)
+    {
+        if (preferences.TimeFormat != value.TimeFormat)
+            clock = new WorkspaceClock(value.TimeFormat);
+        preferences = value;
+    }
+
+    private Task ShowCodex() => ChangeOriginAsync(DataOrigin.Codex);
+    private Task ShowSimulation() => ChangeOriginAsync(DataOrigin.Simulation);
+
+    private async Task ChangeOriginAsync(DataOrigin value)
+    {
+        if (origin == value)
+            return;
+        origin = value;
+        settings = false;
+        navigationSearch = "";
+        sessions = [];
+        selectedId = null;
+        ClearDetails();
+        ClearStatistics();
+        showProject = false;
+        agents = [];
+        pendingSessionId = null;
+        await LoadAsync();
+    }
+
+    private async Task SelectSessionAsync(string id)
+    {
+        selectedId = id;
+        settings = false;
+        dashboard = false;
+        view = preferences.DefaultSessionView;
+        ClearDetails();
+        ClearStatistics();
+        showProject = false;
+        pendingSessionId = null;
+        agents = [];
+        await LoadAsync();
+    }
+
+    private Task OnSimulationStartedAsync(string sessionId)
+    {
+        pendingSessionId = sessionId;
+        return LoadAsync();
+    }
+
+    private Task ReloadProjectsAsync() => LoadAsync();
+
+    private async Task LoadAsync(bool updateSessionStatistics = false)
+    {
+        var version = ++loadVersion;
+        var source = origin;
+        var previousSelection = selectedId;
+        var summaries = await Index.ListSessionsAsync(source);
+        if (version != loadVersion || disposed)
+            return;
+
+        var visible = summaries.Where(item => !item.ProjectHidden).ToArray();
+        if (pendingSessionId is { } pendingId && summaries.Any(item => item.Id == pendingId))
+        {
+            if (visible.Any(item => item.Id == pendingId))
+                selectedId = pendingId;
+            pendingSessionId = null;
+        }
+        if (!visible.Any(item => item.Id == selectedId))
+            selectedId = visible.FirstOrDefault(item => item.IsActive)?.Id ?? visible.FirstOrDefault()?.Id;
+
+        var selection = selectedId;
+        if (selection != previousSelection)
+        {
+            ClearDetails();
+            ClearStatistics();
+            showProject = false;
+        }
+        var rows = selection is not null ? await Index.ListAgentsAsync(source, selection) : [];
+        if (version != loadVersion || disposed)
+            return;
+
+        Activity? activity = null;
+        if (selectedAgentId is { } agentId && selectedActivityId is { } activityId && rows.Any(row => row.Id == agentId))
+            activity = await Index.GetActivityAsync(source, agentId, activityId);
+        if (version != loadVersion || disposed)
+            return;
+        if (selectedAgentId is not null && !rows.Any(row => row.Id == selectedAgentId))
+            ClearDetails();
+        else if (selectedActivityId is not null && activity is null)
+            ClearDetails();
+        else
+            selectedActivity = activity;
+        if (selection is not null && selectedEvent is { } entry)
+        {
+            var refreshed = await Index.GetEventAsync(source, selection, entry.AgentId, entry.Id);
+            if (version != loadVersion || disposed)
+                return;
+            if (selectedEvent == entry)
+                selectedEvent = refreshed;
+        }
+        StatisticsSnapshot? snapshot = statisticsSnapshot;
+        var stats = sessionStatistics;
+        if (updateSessionStatistics || statisticsSelection != (source, selection))
+        {
+            snapshot = selection is not null ? await Index.ReadSessionStatisticsAsync(source, selection) : null;
+            if (version != loadVersion || disposed)
+                return;
+            stats = snapshot?.Calculate();
+        }
+        var project = summaries.FirstOrDefault(item => item.Id == selection)?.ProjectId;
+        ExecutionStatistics? projectStats = null;
+        StatisticsSnapshot? projectSnapshot = null;
+        if (view == SessionView.Statistics && showProject && project is not null)
+        {
+            projectSnapshot = await Index.ReadProjectStatisticsAsync(source, project);
+            if (version != loadVersion || disposed)
+                return;
+            projectStats = projectSnapshot.Calculate();
+        }
+        else
+            showProject = false;
+
+        statisticsSelection = (source, selection);
+        statisticsSnapshot = snapshot;
+        sessionStatistics = stats;
+        projectStatistics = projectStats;
+        projectStatisticsSnapshot = projectSnapshot;
+        sessions = summaries;
+        agents = rows;
+        revision++;
+    }
+
+    private void ClearDetails()
+    {
+        selectedAgentId = null;
+        selectedActivityId = null;
+        selectedActivity = null;
+        selectedEvent = null;
+        timelineFocus = null;
+        navigationVersion++;
+    }
+
+    private void ClearStatistics()
+    {
+        statisticsSelection = null;
+        statisticsSnapshot = null;
+        sessionStatistics = null;
+        projectStatistics = null;
+        projectStatisticsSnapshot = null;
+    }
+
+    private Task SelectAgent(string id)
+    {
+        timelineFocus = null;
+        navigationVersion++;
+        selectedAgentId = id;
+        selectedActivityId = null;
+        selectedActivity = null;
+        selectedEvent = null;
+        return LoadAsync();
+    }
+
+    private Task SelectActivityAsync(Activity activity)
+    {
+        timelineFocus = null;
+        navigationVersion++;
+        selectedAgentId = activity.AgentId;
+        selectedActivityId = activity.Id;
+        selectedActivity = activity;
+        selectedEvent = null;
+        return LoadAsync();
+    }
+
+    private void ShowEvents()
+    {
+        timelineFocus = null;
+        navigationVersion++;
+        showProject = false;
+        view = SessionView.Events;
+    }
+
+    private void ShowTimeline()
+    {
+        timelineFocus = null;
+        navigationVersion++;
+        showProject = false;
+        view = SessionView.Timeline;
+    }
+
+    private void ShowStatistics()
+    {
+        timelineFocus = null;
+        navigationVersion++;
+        view = SessionView.Statistics;
+    }
+
+    private async Task SelectStatisticsScopeAsync(bool project)
+    {
+        if (showProject == project)
+            return;
+        showProject = project;
+        await LoadAsync();
+    }
+
+    private void SelectEvent(SessionEvent entry)
+    {
+        timelineFocus = null;
+        navigationVersion++;
+        selectedAgentId = entry.AgentId;
+        selectedActivityId = null;
+        selectedActivity = null;
+        selectedEvent = entry;
+    }
+
+    private async Task ShowEventOnTimelineAsync(SessionEvent entry)
+    {
+        if (entry.ActivityId is not { } activityId)
+            return;
+
+        var source = origin;
+        var session = selectedId;
+        var activity = await Index.GetActivityAsync(source, entry.AgentId, activityId);
+        if (activity is null || source != origin || session != selectedId ||
+            selectedEvent is not { } current || current.Id != entry.Id || current.AgentId != entry.AgentId)
+            return;
+
+        ShowTimeline();
+        var load = SelectActivityAsync(activity);
+        timelineFocus = new(activity);
+        await load;
+    }
+
+    private async Task ShowCommunicationOnTimelineAsync(SessionCommunication entry)
+    {
+        if (!entry.CanShowOnTimeline || entry.ActivityId is not { } activityId)
+            return;
+
+        var navigation = ++navigationVersion;
+        var activity = await Index.GetActivityAsync(origin, entry.AgentId, activityId);
+        if (activity is null || navigation != navigationVersion || disposed)
+            return;
+
+        ShowTimeline();
+        timelineFocus = new(activity, entry.At);
+    }
+
+    private void OnIndexUpdated(IndexUpdate update)
+    {
+        pending.TryAdd(update, 0);
+        if (!disposed && Interlocked.Exchange(ref refreshPending, 1) == 0)
+            _ = InvokeAsync(RefreshAsync);
+    }
+
+    private async Task RefreshAsync()
+    {
+        do
+        {
+            await Task.Delay(150);
+            var changes = pending.Keys.ToArray();
+            foreach (var change in changes)
+                pending.TryRemove(change, out _);
+            if (disposed)
+                return;
+
+            var relevant = changes.Where(change => change.Origin == origin).ToArray();
+            if (relevant.Length > 0)
+            {
+                dashboardChanges = relevant;
+                var invalidatedAgents = relevant.Any(change => change.AgentId is null && change.SessionId is null)
+                    ? agents.Select(agent => agent.Id)
+                    : relevant.Select(change => change.AgentId).OfType<string>();
+                changedAgents = invalidatedAgents.ToHashSet();
+                var affectsSession = relevant.Any(change => change.SessionId is null || change.SessionId == selectedId ||
+                    agents.Any(agent => agent.Id == change.AgentId));
+                if (affectsSession)
+                    eventRevision++;
+                await LoadAsync(affectsSession);
+                StateHasChanged();
+            }
+
+            Interlocked.Exchange(ref refreshPending, 0);
+        } while (!pending.IsEmpty && Interlocked.Exchange(ref refreshPending, 1) == 0);
+    }
+
+    private static string SelectionText(SessionSummary session) =>
+        $"{session.ProjectDisplayName} / {session.Name ?? session.Id}";
+
+    public void Dispose()
+    {
+        disposed = true;
+        clockStop.Cancel();
+        Index.Updated -= OnIndexUpdated;
+    }
+}
+
+

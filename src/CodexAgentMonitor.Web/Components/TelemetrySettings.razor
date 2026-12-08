@@ -1,0 +1,74 @@
+@inject TelemetrySettingsService Settings
+
+<section class="telemetry-settings" aria-labelledby="telemetry-settings-heading">
+    <h2 id="telemetry-settings-heading">Telemetry</h2>
+    <p>Standard Codex directory <code>@Settings.StandardDirectory</code></p>
+    <label>
+        Additional Codex directories
+        <textarea @bind="directories" rows="3" aria-describedby="telemetry-directory-help" disabled="@Disabled"></textarea>
+    </label>
+    <small id="telemetry-directory-help">Enter one absolute path per line.</small>
+    <label>
+        Reconciliation interval (seconds)
+        <input type="number" @bind="seconds" min="@TelemetryPreferences.MinimumReconciliationSeconds"
+               max="@TelemetryPreferences.MaximumReconciliationSeconds" step="1" disabled="@Disabled" />
+    </label>
+    <label class="telemetry-archive">
+        <input type="checkbox" @bind="importArchivedSessions" disabled="@Disabled" />
+        Import archived sessions
+    </label>
+    <MudButton Variant="Variant.Outlined" OnClick="SaveAsync" Disabled="@Disabled">Save telemetry settings</MudButton>
+    <p role="status">@status</p>
+</section>
+
+@code {
+    private string directories = "";
+    private int? seconds;
+    private bool importArchivedSessions;
+    private bool loaded;
+    private bool saving;
+    private string? status;
+    private bool Disabled => saving || !loaded || !RendererInfo.IsInteractive;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Apply(await Settings.ReadAsync());
+        loaded = true;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (seconds is not (>= TelemetryPreferences.MinimumReconciliationSeconds and <= TelemetryPreferences.MaximumReconciliationSeconds))
+        {
+            status = $"Enter an interval between {TelemetryPreferences.MinimumReconciliationSeconds} and {TelemetryPreferences.MaximumReconciliationSeconds} seconds.";
+            return;
+        }
+
+        saving = true;
+        try
+        {
+            var value = new TelemetryPreferences(directories.Split('\n'), seconds.Value, importArchivedSessions);
+            Apply(await Settings.SaveAsync(value));
+            status = "Telemetry settings saved.";
+        }
+        catch (Exception exception) when (exception is ArgumentException or PathTooLongException)
+        {
+            status = "Enter a valid absolute path on each line.";
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            status = "Unable to save Telemetry settings. Try again.";
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private void Apply(TelemetryPreferences value)
+    {
+        directories = string.Join('\n', value.AdditionalDirectories);
+        seconds = value.ReconciliationSeconds;
+        importArchivedSessions = value.ImportArchivedSessions;
+    }
+}

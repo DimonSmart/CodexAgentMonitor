@@ -1,0 +1,124 @@
+@implements IDisposable
+@using static CodexAgentMonitor.Web.StatisticsText
+
+@if (warnings.Count > 0)
+{
+    <section class="warning-list" aria-label="Telemetry warnings">
+        @if (Compact)
+        {
+            <details>
+                <summary>@warnings.Count telemetry @(warnings.Count == 1 ? "warning" : "warnings")</summary>
+                @Items
+            </details>
+        }
+        else
+        {
+            <h3>Telemetry warnings</h3>
+            @Items
+        }
+    </section>
+}
+
+@code {
+    [Parameter] public StatisticsSnapshot? Snapshot { get; set; }
+    [Parameter] public ExecutionStatistics? Statistics { get; set; }
+    [Parameter] public WarningAssessment? Assessment { get; set; }
+    [Parameter] public WarningThresholds Thresholds { get; set; } = new();
+    [Parameter] public DataOrigin Origin { get; set; }
+    [Parameter] public string? AgentId { get; set; }
+    [Parameter] public bool IncludeSubagents { get; set; } = true;
+    [Parameter] public bool Compact { get; set; }
+
+    private readonly CancellationTokenSource stop = new();
+    private (StatisticsSnapshot?, ExecutionStatistics?, WarningAssessment?, WarningThresholds, DataOrigin, string?, bool)? assessmentInputs;
+    private WarningAssessment? assessment;
+    private IReadOnlyList<ExecutionWarning> warnings = [];
+    private bool disposed;
+    private bool observingTime;
+
+    private RenderFragment Items => @<ul>
+        @foreach (var warning in warnings)
+        {
+            <li>@Text(warning)</li>
+        }
+    </ul>;
+
+    protected override void OnParametersSet()
+    {
+        var inputs = (Snapshot, Statistics, Assessment, Thresholds, Origin, AgentId, IncludeSubagents);
+        if (assessmentInputs == inputs)
+            return;
+        assessmentInputs = inputs;
+        assessment = Assessment ?? (Statistics is { } stats
+            ? Snapshot?.AssessWarnings(Thresholds, stats, AgentId, IncludeSubagents, Origin == DataOrigin.Simulation)
+            : null);
+        warnings = CurrentWarnings();
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (!observingTime && assessment?.HasOpenObservations == true)
+            _ = ObserveTimeAsync(stop.Token);
+    }
+
+    private IReadOnlyList<ExecutionWarning> CurrentWarnings() =>
+        assessment?.At(Origin == DataOrigin.Codex ? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() : null) ?? [];
+
+    private async Task ObserveTimeAsync(CancellationToken cancellationToken)
+    {
+        observingTime = true;
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                var continueObserving = false;
+                await InvokeAsync(() =>
+                {
+                    if (disposed || assessment?.HasOpenObservations != true)
+                        return;
+                    continueObserving = true;
+                    var current = CurrentWarnings();
+                    if (warnings.Select(Text).SequenceEqual(current.Select(Text)))
+                        return;
+                    warnings = current;
+                    StateHasChanged();
+                });
+                if (!continueObserving)
+                    return;
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            observingTime = false;
+        }
+    }
+
+    private static string Text(ExecutionWarning warning)
+    {
+        var subject = warning.Subject is { } value ? EventRedaction.Text(value) : null;
+        var duration = Duration(warning.Value / 1000 * 1000, warning.Estimated);
+        var unconfirmed = warning.OpenOperation ? " · no completion observed" : "";
+        return warning.Kind switch
+        {
+            WarningKind.LongToolCall => $"Long tool call · {subject ?? "Tool"} · {duration}{unconfirmed}",
+            WarningKind.LongWait => $"Long subagent wait · {subject} · {duration}{unconfirmed}",
+            WarningKind.EventGap => $"Gap in timestamped events · {subject} · {duration}",
+            WarningKind.MatchingExitErrors => $"Repeated exit errors · {subject} · exit code {warning.ExitCode} in {Number(warning.Value)} calls",
+            WarningKind.ManyToolCalls => $"High tool call count · {subject} · {Number(warning.Value)} observed calls",
+            WarningKind.HighTokens => $"High token usage · {Number(warning.Value)} observed tokens",
+            WarningKind.ParallelFileChanges => $"Potential conflict · overlapping observed file changes · {subject}",
+            _ => throw new ArgumentOutOfRangeException(nameof(warning))
+        };
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        stop.Cancel();
+        stop.Dispose();
+    }
+}

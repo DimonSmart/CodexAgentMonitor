@@ -1,0 +1,4 @@
+{"timestamp":"2026-12-01T10:00:02.200Z","type":"session_meta","payload":{"id":"desktop-nested","session_id":"desktop-root","parent_thread_id":"desktop-worker","agent_nickname":"Verifier","source":{"subagent":{"thread_spawn":{"parent_thread_id":"desktop-worker","depth":2,"agent_role":"review","agent_path":"root/scout/verifier"}}}}}
+{"timestamp":"2026-12-01T10:00:02.300Z","type":"event_msg","payload":{"type":"task_started","turn_id":"nested-turn"}}
+{"timestamp":"2026-12-01T10:00:05.100Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"nested-turn","started_at_ms":1796119203500,"completed_at_ms":1796119205000,"item":{"type":"FileChange","id":"action-nested","status":"completed","changes":{"/example/desktop/example.txt":{"type":"add"}}}}}
+

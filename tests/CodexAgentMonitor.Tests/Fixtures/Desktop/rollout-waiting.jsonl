@@ -1,0 +1,15 @@
+{"timestamp":"2026-12-01T10:00:00Z","type":"session_meta","payload":{"id":"waiting-root","cwd":"/example/desktop-waiting","originator":"Codex Desktop","cli_version":"0.173.0-alpha.4.1","source":"vscode"}}
+{"timestamp":"2026-12-01T10:00:01Z","type":"event_msg","payload":{"type":"task_started","turn_id":"root-turn","started_at":1796119201}}
+{"timestamp":"2026-12-01T10:00:02Z","type":"response_item","payload":{"type":"function_call","namespace":"collaboration","name":"wait_agent","call_id":"call_first","arguments":"{\"targets\":[\"waiting-worker\"]}"}}
+{"timestamp":"2026-12-01T10:00:03Z","type":"response_item","payload":{"type":"function_call","namespace":"collaboration","name":"wait_agent","call_id":"call_second","arguments":"{\"targets\":[\"another-worker\"]}"}}
+{"timestamp":"2026-12-01T10:00:04Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_unrelated","output":"redacted"}}
+{"timestamp":"2026-12-01T10:00:05Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_first","output":"redacted"}}
+{"timestamp":"2026-12-01T10:00:06Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_second","output":"redacted"}}
+{"timestamp":"2026-12-01T10:00:08Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_reordered","output":"redacted"}}
+{"timestamp":"2026-12-01T10:00:07Z","type":"response_item","payload":{"type":"function_call","namespace":"collaboration","name":"wait_agent","call_id":"call_reordered","arguments":"{}"}}
+{"timestamp":"2026-12-01T10:00:09Z","type":"response_item","payload":{"type":"function_call","namespace":"collaboration","name":"wait_agent","call_id":"call_typed","arguments":"{}"}}
+{"timestamp":"2026-12-01T10:00:12Z","type":"event_msg","payload":{"type":"item_completed","thread_id":"waiting-root","turn_id":"root-turn","started_at_ms":1796119209100,"completed_at_ms":1796119211000,"item":{"type":"CollabAgentToolCall","id":"call_typed","tool":"wait","status":"completed","sender_thread_id":"waiting-root","receiver_thread_ids":["waiting-worker"]}}}
+{"timestamp":"2026-12-01T10:00:13Z","type":"response_item","payload":{"type":"function_call","namespace":"collaboration","name":"wait_agent","call_id":"call_interrupted","arguments":"{}"}}
+{"timestamp":"2026-12-01T10:00:14Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"root-turn","completed_at":1796119214,"error":null}}
+{"timestamp":"2026-12-01T10:00:10Z","type":"response_item","payload":{"type":"function_call","namespace":"collaboration","name":"wait_agent","call_id":"call_late","arguments":"{}"}}
+{"timestamp":"2026-12-01T10:00:15Z","type":"event_msg","payload":{"type":"task_started","turn_id":"next-turn","started_at":1796119215}}

@@ -1,0 +1,40 @@
+.general-settings {
+    padding: 1rem;
+    border-bottom: 1px solid var(--edge);
+}
+
+.general-settings h2 {
+    font-size: 1rem;
+}
+
+.general-fields {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: .75rem;
+    margin: .5rem 0 .75rem;
+}
+
+.general-fields label {
+    display: grid;
+    gap: .25rem;
+}
+
+.general-fields select {
+    font: inherit;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--edge);
+    border-radius: 4px;
+    padding: .3rem;
+}
+
+.general-fields .launch-browser {
+    display: flex;
+    align-items: center;
+    min-height: 1.75rem;
+}
+
+.general-settings p:not(:empty) {
+    margin-top: .5rem;
+}

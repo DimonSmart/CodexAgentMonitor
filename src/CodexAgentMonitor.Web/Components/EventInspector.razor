@@ -1,0 +1,112 @@
+@inject LocalTelemetryIndex Index
+@inject IJSRuntime JS
+@implements IDisposable
+
+<h3>Event</h3>
+<dl>
+    <dt>Timestamp</dt><dd>@Clock.Format(Event.ObservedAt)</dd>
+    <dt>Agent</dt><dd>@SessionEvents.Display(Event.AgentName ?? Event.AgentId)</dd>
+    <dt>Event type</dt><dd>@SessionEvents.Display(Event.SourceType)</dd>
+    <dt>Kind</dt><dd>@Event.Kind</dd>
+    <dt>Description</dt><dd>@SessionEvents.Display(Event.Description)</dd>
+    <dt>Duration</dt><dd>@SessionEvents.Duration(Event)</dd>
+    <dt>Status</dt><dd>@SessionEvents.Display(Event.Status)</dd>
+    <dt>Tool</dt><dd>@SessionEvents.Display(Event.ToolName)</dd>
+    <dt>Turn ID</dt><dd>@SessionEvents.Display(Event.TurnId)</dd>
+    <dt>Operation ID</dt><dd>@SessionEvents.Display(Event.OperationId)</dd>
+    <dt>Related agent</dt><dd>@SessionEvents.Display(Event.RelatedAgentId)</dd>
+    <dt>Total tokens</dt><dd>@(Event.TotalTokens?.ToString() ?? "N/A")</dd>
+</dl>
+<div class="event-actions">
+    @if (Event.CanShowOnTimeline)
+    {
+        <MudButton Variant="Variant.Outlined" OnClick="() => ShowTimeline.InvokeAsync(Event)">Show on Timeline</MudButton>
+    }
+    @if (Event.HasOriginal && original is null)
+    {
+        <MudButton Variant="Variant.Outlined" Disabled="loading" OnClick="LoadOriginalAsync">
+            @(unavailable ? "Retry original event" : "View original event")
+        </MudButton>
+    }
+</div>
+@if (unavailable || !Event.HasOriginal)
+{
+    <p class="quiet" role="status">Original event unavailable.</p>
+}
+else if (original is { } contents)
+{
+    <h3>Original event (masked)</h3>
+    <pre class="event-original">@contents.Substring(previewOffset, Math.Min(PreviewSize, contents.Length - previewOffset))</pre>
+    <div class="event-actions">
+        @if (contents.Length > PreviewSize)
+        {
+            <MudButton Disabled="@(previewOffset == 0)" OnClick="Previous">Previous section</MudButton>
+            <MudButton Disabled="@(previewOffset + PreviewSize >= contents.Length)" OnClick="Next">Next section</MudButton>
+        }
+        <MudButton Variant="Variant.Outlined" OnClick="CopyAsync">Copy event</MudButton>
+    </div>
+    @if (copyStatus is not null)
+    {
+        <p class="quiet" role="status">@copyStatus</p>
+    }
+}
+
+@code {
+    [CascadingParameter] private WorkspaceClock Clock { get; set; } = null!;
+    [Parameter] public DataOrigin Origin { get; set; }
+    [Parameter, EditorRequired] public string SessionId { get; set; } = "";
+    [Parameter, EditorRequired] public SessionEvent Event { get; set; } = new();
+    [Parameter] public EventCallback<SessionEvent> ShowTimeline { get; set; }
+
+    private const int PreviewSize = 32_000;
+    private readonly CancellationTokenSource lifetime = new();
+    private int previewOffset;
+    private bool unavailable;
+    private bool loading;
+    private string? original;
+    private string? copyStatus;
+
+    private async Task LoadOriginalAsync()
+    {
+        loading = true;
+        var token = lifetime.Token;
+        try
+        {
+            var raw = await Index.ReadOriginalEventAsync(Origin, SessionId, Event.AgentId, Event.Id, token);
+            unavailable = raw is null;
+            if (raw is not null)
+                original = await Task.Run(() => EventRedaction.Json(raw), token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void Previous() => previewOffset -= PreviewSize;
+    private void Next() => previewOffset += PreviewSize;
+
+    private async Task CopyAsync()
+    {
+        if (original is null)
+            return;
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", original);
+            copyStatus = "Event copied.";
+        }
+        catch (JSException)
+        {
+            copyStatus = "Clipboard unavailable.";
+        }
+    }
+
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

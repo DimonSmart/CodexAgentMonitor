@@ -1,0 +1,563 @@
+@implements IAsyncDisposable
+@inject LocalTelemetryIndex Index
+@inject IJSRuntime JS
+
+<section class="timeline" aria-label="Execution timeline" style="@TimelineStyle">
+    <div class="timeline-controls">
+        <h3>Timeline</h3>
+        <MudButton Variant="Variant.Outlined" OnClick="FitAsync">Fit to session</MudButton>
+        <MudButton Variant="Variant.Outlined" OnClick="FitSelectionAsync" Disabled="@(SelectedActivity is null)">Fit to selection</MudButton>
+        <label>Agents <select aria-label="Filter agents" @bind="agentFilter" @bind:after="FilterAgentsAsync">
+            <option value="all">All</option><option value="main">Main agent</option><option value="sub">Subagents</option><option value="active">Active</option>
+        </select></label>
+        <label>Operations <select aria-label="Filter operations" @bind="activityFilter" @bind:after="FilterActivitiesAsync">
+            <option value="all">All</option><option value="errors">Errors</option><option value="tools">Tool calls</option><option value="files">File operations</option><option value="commands">Commands</option><option value="tests">Tests</option><option value="waiting">Waiting</option>
+        </select></label>
+        <label>Time <select aria-label="Time format" @bind="timeFormat"><option value="absolute">Absolute</option><option value="relative">Relative</option></select></label>
+        <MudButton Variant="Variant.Text" OnClick="ZoomInAsync" aria-label="Zoom in">+</MudButton>
+        <MudButton Variant="Variant.Text" OnClick="ZoomOutAsync" aria-label="Zoom out">−</MudButton>
+        <MudButton Variant="@(follow ? Variant.Filled : Variant.Text)" OnClick="FollowAsync">Follow live</MudButton>
+    </div>
+
+    <div class="timeline-axis">
+        <span>Agent</span>
+        <div class="ticks" @ref="scale">
+            @for (var index = 0; index <= 4; index++)
+            {
+                var value = from + (to - from) * index / 4;
+                <time>@FormatTick(value)</time>
+            }
+        </div>
+    </div>
+
+    <div class="timeline-scroll" @ref="chart" data-from="@from" data-to="@to">
+        <Virtualize TItem="TimelineRow" @ref="virtualRows" ItemsProvider="ProvideRowsAsync" ItemSize="@RowHeight" Context="row">
+            <ItemContent>
+                <div @key="row.Agent.Id" class="timeline-row @(SelectedAgentId == row.Agent.Id ? "selected" : "")">
+                    <div class="agent" style="@($"--depth: {row.Depth}")">
+                        @foreach (var line in TreeLines(row.Agent.Id))
+                        {
+                            <span class="tree-line @(line.Continue ? "continue" : "end") @(line.Level == row.Depth - 1 ? "branch-line" : "")" style="@($"--level:{line.Level}")" aria-hidden="true"></span>
+                        }
+                        @if (row.HasChildren)
+                        {
+                            <button class="branch" type="button" aria-expanded="@(!collapsed.Contains(row.Agent.Id))"
+                                    aria-label="Toggle agent branch" @onclick="() => ToggleAsync(row.Agent.Id)">
+                                @(collapsed.Contains(row.Agent.Id) ? "▸" : "▾")
+                            </button>
+                        }
+                        else
+                        {
+                            <span class="branch-placeholder"></span>
+                        }
+                        <button class="agent-text" type="button" @onclick="() => AgentSelected.InvokeAsync(row.Agent.Id)" aria-label="@($"Select agent {AgentName(row.Agent)}")">
+                            <span class="agent-name" title="@row.Agent.Id">@AgentName(row.Agent)</span>
+                            <span class="agent-details"><span class="agent-status @row.Agent.Status.ToString().ToLowerInvariant()"></span>
+                                @row.Agent.Status @row.Agent.Model</span>
+                        </button>
+                        @if (PageCount(row.Activities) > 1)
+                        {
+                            <label class="lane-pages">Lanes
+                                <input type="number" min="1" max="@PageCount(row.Activities)" value="@(CurrentPage(row) + 1)"
+                                       aria-label="@($"Lane page for {AgentName(row.Agent)}")"
+                                       @onchange="args => SetPage(row, args)" /> / @PageCount(row.Activities)
+                            </label>
+                        }
+                    </div>
+                    <svg class="activity-track" viewBox="0 0 1000 64" preserveAspectRatio="none" aria-label="@($"Activities for {AgentName(row.Agent)}")">
+                        @foreach (var link in LinksForRow(row.Agent.Id))
+                        {
+                            <line class="interaction-link" x1="@Number(link.X)" x2="@Number(link.X)" y1="@Number(link.Y1)" y2="@Number(link.Y2)"><title>@link.Description</title></line>
+                        }
+                        <line class="current-time" x1="0" x2="0" y1="0" y2="64" aria-label="Current time" />
+                        @foreach (var placement in row.Activities.Where(item => item.Lane / LanesPerPage == CurrentPage(row) && (MatchesActivity(item.Activity) || IsFocused(item.Activity))))
+                        {
+                            var operation = placement.Activity;
+                            var confidence = operation.Confidence.ToString().ToLowerInvariant();
+                            var kind = operation.Kind.ToString().ToLowerInvariant();
+                            var selected = operation.AgentId == SelectedAgentId && operation.Id == SelectedActivityId;
+                            var css = $"activity {kind} {confidence} {(operation.Status == "failed" ? "failed" : "")} {(selected ? "selected" : "")}";
+                            <rect @key="operation.Id" class="@css" tabindex="0" role="button" @onclick="() => ActivitySelected.InvokeAsync(operation)"
+                                  @onkeydown="args => SelectActivityOnKeyAsync(args, operation)" @ondblclick="() => FitActivityAsync(operation)"
+                                  aria-label="@Describe(operation)"
+                                  x="@Number(placement.X)" width="@Number(placement.Width)"
+                                  y="@Number(placement.Y)" height="@Number(placement.Height)" rx="2">
+                                <title>@Describe(operation)</title>
+                            </rect>
+                        }
+                        @foreach (var entry in row.Events.Where(item => MarkerVisible(item, row.Activities)))
+                        {
+                            var name = MarkerName(entry);
+                            var x = Math.Clamp((entry.ObservedAt!.Value - from) * 1000d / (to - from), 0, 1000);
+                            <g @key="entry.Id" class="timeline-marker @(entry.Status == "failed" ? "failed" : "")" role="button" tabindex="0"
+                               aria-label="@($"{name} · {AgentName(row.Agent)} · {Clock.Format(entry.ObservedAt, date: false)}")"
+                               @onclick="() => EventSelected.InvokeAsync(entry)"
+                               @onkeydown="args => SelectEventOnKeyAsync(args, entry)">
+                                <circle cx="@Number(x)" cy="55" r="7" />
+                                <text x="@Number(x)" y="58" text-anchor="middle">@MarkerSymbol(entry)</text>
+                                <title>@name</title>
+                            </g>
+                        }
+                    </svg>
+                </div>
+            </ItemContent>
+            <Placeholder>
+                <div class="timeline-row"></div>
+            </Placeholder>
+        </Virtualize>
+    </div>
+</section>
+
+@code {
+    [CascadingParameter] private WorkspaceClock Clock { get; set; } = null!;
+    [Parameter, EditorRequired] public DataOrigin Origin { get; set; }
+    [Parameter, EditorRequired] public SessionSummary Session { get; set; } = new();
+    [Parameter, EditorRequired] public IReadOnlyList<AgentSummary> Agents { get; set; } = [];
+    [Parameter] public TimelinePreferences Preferences { get; set; } = new();
+    [Parameter] public long Revision { get; set; }
+    [Parameter] public IReadOnlySet<string> ChangedAgents { get; set; } = new HashSet<string>();
+
+    [Parameter] public string? SelectedAgentId { get; set; }
+    [Parameter] public string? SelectedActivityId { get; set; }
+    [Parameter] public TimelineFocus? Focus { get; set; }
+    [Parameter] public Activity? SelectedActivity { get; set; }
+    [Parameter] public EventCallback<string> AgentSelected { get; set; }
+    [Parameter] public EventCallback<Activity> ActivitySelected { get; set; }
+    [Parameter] public EventCallback<SessionEvent> EventSelected { get; set; }
+
+    private Task SelectEventOnKeyAsync(KeyboardEventArgs args, SessionEvent entry) =>
+        args.Key is "Enter" or " " ? EventSelected.InvokeAsync(entry) : Task.CompletedTask;
+
+    private Task SelectActivityOnKeyAsync(KeyboardEventArgs args, Activity activity) =>
+        args.Key is "Enter" or " " ? ActivitySelected.InvokeAsync(activity) : Task.CompletedTask;
+
+    private sealed record AgentRow(AgentSummary Agent, int Depth, bool HasChildren);
+    private sealed record TimelineRow(AgentSummary Agent, int Depth, bool HasChildren, IReadOnlyList<Placement> Activities, IReadOnlyList<SessionEvent> Events);
+    private sealed record Link(double X, double Y1, double Y2, string Description);
+    private sealed record Placement(Activity Activity, double X, double Width, int Lane, double Y, double Height);
+    private const int LanesPerPage = 8;
+    private readonly Dictionary<string, int> lanePages = new();
+
+    private readonly HashSet<string> collapsed = new();
+    private readonly Dictionary<string, IReadOnlyList<Placement>> rendered = new();
+    private readonly Dictionary<string, IReadOnlyList<SessionEvent>> renderedEvents = new();
+    private IReadOnlyList<AgentRow> rows = [];
+    private Virtualize<TimelineRow>? virtualRows;
+    private ElementReference chart;
+    private ElementReference scale;
+    private IJSObjectReference? module;
+    private DotNetObjectReference<SessionTimeline>? dotnet;
+    private bool follow;
+    private IReadOnlyList<SessionCommunication> communications = [];
+    private int RowHeight => Preferences.Density switch { TimelineDensity.Compact => 44, TimelineDensity.Comfortable => 84, _ => 64 };
+    private string TimelineStyle => $"--row-height:{RowHeight}px;--model-color:{Preferences.ModelColor};--tool-color:{Preferences.ToolColor};--file-color:{Preferences.FileColor};--test-color:{Preferences.TestColor};--waiting-color:{Preferences.WaitingColor};--response-color:{Preferences.ResponseColor};--compaction-color:{Preferences.CompactionColor};--idle-color:{Preferences.IdleColor};--unknown-color:{Preferences.UnknownColor}";
+    private string timeFormat = "absolute";
+    private string agentFilter = "all";
+    private string activityFilter = "all";
+    private bool automaticRange = true;
+    private long revision = -1;
+    private long from;
+    private long to;
+    private int? scrollToRow;
+    private TimelineFocus? appliedFocus;
+    private bool disposed;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var focusChanged = !ReferenceEquals(Focus, appliedFocus);
+        if (revision == Revision && !focusChanged)
+            return;
+
+        var sessionRange = SessionRange();
+        if (revision == -1)
+        {
+            follow = Preferences.FollowLive;
+            if (Preferences.DefaultScale != TimelineScale.FitSession)
+            {
+                to = sessionRange.To;
+                from = to - (Preferences.DefaultScale == TimelineScale.LastMinute ? 60_000 : 300_000);
+                automaticRange = false;
+            }
+        }
+        if (revision == -1 && Preferences.DefaultScale != TimelineScale.FitSession)
+        {
+            rendered.Clear(); renderedEvents.Clear();
+        }
+        else if (revision == -1 || (follow && automaticRange && (from, to) != sessionRange))
+        {
+            (from, to) = sessionRange;
+            rendered.Clear(); renderedEvents.Clear();
+        }
+        else if (follow && sessionRange.To > to)
+        {
+            var duration = to - from;
+            to = sessionRange.To;
+            from = to - duration;
+            rendered.Clear(); renderedEvents.Clear();
+        }
+        else
+        {
+            foreach (var id in ChangedAgents)
+                { rendered.Remove(id); renderedEvents.Remove(id); }
+        }
+
+        appliedFocus = Focus;
+        if (focusChanged && Focus is { } target &&
+            (target.At ?? target.Activity.StartedAt ?? target.Activity.EndedAt) is { } start)
+        {
+            var end = target.At ?? target.Activity.EndedAt ?? start;
+            var padding = Math.Max(500, Math.Abs(end - start) / 5);
+            from = Math.Max(-62135596800000, Math.Min(start, end) - padding);
+            to = Math.Min(253402300799999, Math.Max(start, end) + padding);
+            follow = false;
+            automaticRange = false;
+            rendered.Clear(); renderedEvents.Clear();
+            var agent = Agents.FirstOrDefault(agent => agent.Id == target.Activity.AgentId);
+            var visited = new HashSet<string>();
+            while (agent?.ParentId is { } parent && visited.Add(parent))
+            {
+                collapsed.Remove(parent);
+                agent = Agents.FirstOrDefault(candidate => candidate.Id == parent);
+            }
+        }
+
+        revision = Revision;
+        communications = await Index.ListCommunicationAsync(Origin, Session.Id);
+        BuildRows();
+        if (focusChanged && Focus is { } focus)
+            scrollToRow = rows.ToList().FindIndex(row => row.Agent.Id == focus.Activity.AgentId);
+        if (virtualRows is not null)
+            await virtualRows.RefreshDataAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (firstRender)
+            {
+                var imported = await JS.InvokeAsync<IJSObjectReference>("import", "./timeline.js");
+                if (disposed)
+                {
+                    await imported.DisposeAsync();
+                    return;
+                }
+
+                module = imported;
+                dotnet = DotNetObjectReference.Create(this);
+                await module.InvokeVoidAsync("connectTimeline", chart, scale, dotnet);
+            }
+
+            if (!disposed && module is not null && scrollToRow is >= 0 and { } row)
+            {
+                scrollToRow = null;
+                await module.InvokeVoidAsync("scrollTimelineToRow", chart, row, RowHeight);
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
+
+    private void BuildRows()
+    {
+        var ids = Agents.Select(agent => agent.Id).ToHashSet();
+        var children = Agents.Where(agent => agent.ParentId is not null)
+            .ToLookup(agent => agent.ParentId!);
+        var visible = new List<AgentRow>();
+        var visited = new HashSet<string>();
+        var stack = new Stack<(AgentSummary Agent, int Depth)>();
+        foreach (var root in Agents.Where(agent => agent.ParentId is null || !ids.Contains(agent.ParentId)).Reverse())
+            stack.Push((root, 0));
+        while (stack.TryPop(out var entry))
+        {
+            if (!visited.Add(entry.Agent.Id))
+                continue;
+
+            var descendants = children[entry.Agent.Id];
+            visible.Add(new AgentRow(entry.Agent, entry.Depth, descendants.Any()));
+            if (!collapsed.Contains(entry.Agent.Id))
+            {
+                foreach (var child in descendants.Reverse())
+                    stack.Push((child, entry.Depth + 1));
+            }
+        }
+        rows = visible.Where(row => row.Agent.Id == Focus?.Activity.AgentId || (Preferences.ShowCompletedAgents || row.Agent.Status is not (AgentStatus.Completed or AgentStatus.Closed or AgentStatus.Cancelled or AgentStatus.Failed)) && agentFilter switch
+        {
+            "main" => row.Agent.ParentId is null,
+            "sub" => row.Agent.ParentId is not null,
+            "active" => row.Agent.Status is AgentStatus.Running or AgentStatus.Waiting or AgentStatus.AwaitingApproval,
+            _ => true
+        }).ToArray();
+    }
+
+    private IEnumerable<Link> LinksForRow(string agentId)
+    {
+        if (!Preferences.ShowInteractions) yield break;
+        var rowIndex = rows.ToList().FindIndex(row => row.Agent.Id == agentId);
+        foreach (var item in communications)
+        {
+            if (item.At is not { } at || at < from || at > to || item.Details.Kind is not
+                (CommunicationKind.Spawn or CommunicationKind.TaskAssignment or CommunicationKind.Message or CommunicationKind.Result or CommunicationKind.Wait or CommunicationKind.Close)) continue;
+            var source = rows.ToList().FindIndex(row => row.Agent.Id == item.AgentId);
+            foreach (var other in item.Details.Recipients.Append(item.RelatedAgentId).OfType<string>().Distinct())
+            {
+                var target = rows.ToList().FindIndex(row => row.Agent.Id == other || row.Agent.Path == other);
+                if (source < 0 || target < 0 || source == target || rowIndex < Math.Min(source, target) || rowIndex > Math.Max(source, target)) continue;
+                var top = rowIndex == Math.Min(source, target) ? 32 : 0;
+                var bottom = rowIndex == Math.Max(source, target) ? 32 : 64;
+                yield return new Link((at - from) * 1000d / (to - from), top, bottom, item.Details.Kind.ToString());
+            }
+        }
+    }
+
+    private bool IsFocused(Activity activity) =>
+        Focus?.Activity is { } target && target.AgentId == activity.AgentId && target.Id == activity.Id;
+
+    private async ValueTask<ItemsProviderResult<TimelineRow>> ProvideRowsAsync(ItemsProviderRequest request)
+    {
+        var count = rows.Count;
+        var visible = rows.Skip(request.StartIndex).Take(request.Count).ToArray();
+        var first = from;
+        var last = to;
+        var missing = visible.Select(row => row.Agent.Id).Where(id => !rendered.ContainsKey(id)).ToArray();
+        if (missing.Length > 0)
+        {
+            var activities = await Index.ListActivitiesAsync(Origin, missing, first, last, request.CancellationToken);
+            request.CancellationToken.ThrowIfCancellationRequested();
+            var events = await Index.ListTimelineEventsAsync(Origin, missing, first, last, request.CancellationToken);
+            var grouped = activities.ToLookup(activity => activity.AgentId);
+            var eventGroups = events.ToLookup(entry => entry.AgentId);
+            foreach (var id in missing)
+                {
+                rendered[id] = Place(grouped[id], first, last);
+                if (Focus?.Activity.AgentId == id && rendered[id].FirstOrDefault(item => item.Activity.Id == Focus.Activity.Id) is { } focused)
+                    lanePages[id] = focused.Lane / LanesPerPage;
+                renderedEvents[id] = eventGroups[id].ToArray();
+            }
+        }
+
+        var result = visible.Select(row => new TimelineRow(row.Agent, row.Depth, row.HasChildren,
+            rendered.GetValueOrDefault(row.Agent.Id) ?? [], renderedEvents.GetValueOrDefault(row.Agent.Id) ?? [])).ToArray();
+        return new ItemsProviderResult<TimelineRow>(result, count);
+    }
+
+    private static IReadOnlyList<Placement> Place(IEnumerable<Activity> activities, long from, long to)
+    {
+        var lanes = new List<double>();
+        var layout = new List<(Activity Activity, double X, double Width, int Lane)>();
+        foreach (var operation in activities.Where(op => !op.IsPoint).OrderBy(op => op.StartedAt ?? op.EndedAt))
+        {
+            var start = operation.StartedAt ?? operation.EndedAt;
+            if (start is null)
+                continue;
+            var end = operation.EndedAt ?? operation.ConfirmedThrough ?? start.Value;
+            var x = Math.Clamp((start.Value - from) * 1000d / (to - from), 0, 1000);
+            var right = Math.Clamp((end - from) * 1000d / (to - from), 0, 1000);
+            if (operation.IsPoint || (operation.Confidence == Confidence.Unknown && operation.ConfirmedThrough is null))
+                right = x;
+            x = Math.Min(x, 997);
+            right = Math.Max(right, x + 3);
+            var lane = lanes.FindIndex(previous => previous <= x);
+            if (lane < 0)
+            {
+                lane = lanes.Count;
+                lanes.Add(right);
+            }
+            else
+                lanes[lane] = right;
+            layout.Add((operation, x, right - x, lane));
+        }
+
+        var height = Math.Min(15d, 48d / Math.Max(1, Math.Min(lanes.Count, LanesPerPage)));
+        return layout.Select(item => new Placement(item.Activity, item.X, item.Width, item.Lane,
+            8 + (item.Lane % LanesPerPage) * height, Math.Max(1, height - 2))).ToArray();
+    }
+
+    private static int PageCount(IReadOnlyList<Placement> placements) =>
+        placements.Count == 0 ? 1 : placements.Max(item => item.Lane) / LanesPerPage + 1;
+
+    private int CurrentPage(TimelineRow row) =>
+        Math.Clamp(lanePages.GetValueOrDefault(row.Agent.Id), 0, PageCount(row.Activities) - 1);
+
+    private void SetPage(TimelineRow row, ChangeEventArgs args)
+    {
+        if (int.TryParse(args.Value?.ToString(), out var page))
+            lanePages[row.Agent.Id] = Math.Clamp(page, 1, PageCount(row.Activities)) - 1;
+    }
+
+    private async Task ToggleAsync(string id)
+    {
+        if (!collapsed.Add(id))
+            collapsed.Remove(id);
+        BuildRows();
+        if (virtualRows is not null)
+            await virtualRows.RefreshDataAsync();
+    }
+
+    private (long From, long To) SessionRange()
+    {
+        const long lastSupportedTime = 253402300799999;
+        var first = Math.Min(Session.StartedAt ?? Session.LastObservedAt ?? 0, lastSupportedTime - 1000);
+        var last = Session.LastObservedAt ?? first;
+        return (first, Math.Min(Math.Max(first + 1_000, last + 500), lastSupportedTime));
+    }
+
+    private async Task FilterAgentsAsync()
+    {
+        BuildRows();
+        if (virtualRows is not null) await virtualRows.RefreshDataAsync();
+    }
+
+    private async Task FilterActivitiesAsync()
+    {
+        if (virtualRows is not null) await virtualRows.RefreshDataAsync();
+    }
+
+    private bool MatchesActivity(Activity activity) => activityFilter switch
+    {
+        "errors" => string.Equals(activity.Status, "failed", StringComparison.OrdinalIgnoreCase) || activity.ExitCode is not (null or 0),
+        "tools" => activity.Kind == ActivityKind.ToolExecution,
+        "files" => activity.Kind is ActivityKind.FileReading or ActivityKind.FileEditing,
+        "commands" => activity.Kind == ActivityKind.CommandExecution,
+        "tests" => activity.Kind == ActivityKind.Tests,
+        "waiting" => activity.Kind == ActivityKind.WaitingForAgents,
+        _ => true
+    };
+
+    private string FormatTick(long value)
+    {
+        if (timeFormat != "relative") return Clock.Format(value, date: false);
+        var elapsed = value - (Session.StartedAt ?? Session.LastObservedAt ?? 0);
+        var sign = elapsed < 0 ? "−" : "+";
+        return sign + TimeSpan.FromMilliseconds(Math.Abs(elapsed)).ToString(@"d\.hh\:mm\:ss\.fff", CultureInfo.InvariantCulture);
+    }
+
+    private Task FitSelectionAsync() => SelectedActivity is { } activity ? FitActivityAsync(activity) : Task.CompletedTask;
+
+    private Task FitActivityAsync(Activity activity)
+    {
+        var first = activity.StartedAt ?? activity.EndedAt;
+        if (first is null) return Task.CompletedTask;
+        var last = activity.EndedAt ?? first.Value;
+        var padding = Math.Max(500, Math.Abs(last - first.Value) / 5);
+        return ShowRangeAsync(Math.Min(first.Value, last) - padding, Math.Max(first.Value, last) + padding, false);
+    }
+
+    private Task FitAsync() => ShowRangeAsync(SessionRange().From, SessionRange().To, false);
+
+    private Task FollowAsync()
+    {
+        if (follow)
+        {
+            follow = false;
+            return Task.CompletedTask;
+        }
+
+        var last = SessionRange().To;
+        return ShowRangeAsync(last - (to - from), last, true);
+    }
+
+    private Task ZoomInAsync() => ZoomAsync(0.5);
+    private Task ZoomOutAsync() => ZoomAsync(2);
+
+    private Task ZoomAsync(double scale)
+    {
+        var center = from + (to - from) / 2;
+        var half = Math.Max(125, (long)((to - from) * scale / 2));
+        return ShowRangeAsync(center - half, center + half, false);
+    }
+
+    [JSInvokable]
+    public Task ShowClientRange(double first, double last) =>
+        InvokeAsync(() => ShowRangeAsync((long)first, (long)last, false));
+
+    private async Task ShowRangeAsync(long first, long last, bool followLive)
+    {
+        const long min = -62135596800000;
+        const long max = 253402300799999;
+        from = Math.Clamp(first, min, max - 250);
+        to = Math.Clamp(last, from + 250, max);
+        follow = followLive;
+        automaticRange = false;
+        rendered.Clear(); renderedEvents.Clear();
+        if (virtualRows is not null)
+            await virtualRows.RefreshDataAsync();
+        StateHasChanged();
+    }
+
+    private static string Number(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+    private static string AgentName(AgentSummary agent) =>
+        agent.Name ?? agent.Role ?? agent.Path ?? (agent.ParentId is null ? "Main agent" : agent.Id);
+    private string Describe(Activity activity)
+    {
+        var duration = activity.Confidence != Confidence.Unknown && activity.StartedAt is { } start &&
+            activity.EndedAt is { } end ? $"{(end - start) / 1000d:0.###} s" : "N/A";
+        var agent = Agents.FirstOrDefault(item => item.Id == activity.AgentId);
+        return $"{activity.Label ?? activity.Kind.ToString()} · Agent: {(agent is null ? activity.AgentId : AgentName(agent))} · {Clock.Format(activity.StartedAt, date: false)} – {Clock.Format(activity.EndedAt, date: false)} · {duration} · Nested operations: N/A · {activity.Status ?? "N/A"} · {activity.Confidence}";
+    }
+
+    private IEnumerable<(int Level, bool Continue)> TreeLines(string id)
+    {
+        var index = rows.ToList().FindIndex(row => row.Agent.Id == id);
+        if (index < 0) yield break;
+        var depth = rows[index].Depth;
+        for (var level = 0; level < depth; level++)
+        {
+            var next = rows.Skip(index + 1).FirstOrDefault(row => row.Depth <= level + 1);
+            yield return (level, next is not null && next.Depth == level + 1);
+        }
+    }
+
+    private bool MarkerVisible(SessionEvent entry, IReadOnlyList<Placement> placements)
+    {
+        if (activityFilter == "all") return true;
+        var activity = placements.FirstOrDefault(item => item.Activity.Id == entry.ActivityId)?.Activity;
+        return activity is not null && (MatchesActivity(activity) || IsFocused(activity));
+    }
+
+    private string MarkerName(SessionEvent entry)
+    {
+        var communication = communications.FirstOrDefault(item => item.AgentId == entry.AgentId && item.EventId == entry.Id);
+        return communication?.Details.Kind switch
+        {
+            CommunicationKind.Spawn => "Agent created",
+            CommunicationKind.TaskAssignment => "Task assignment",
+            CommunicationKind.Message => "Message",
+            CommunicationKind.Result => "Result",
+            CommunicationKind.AgentTaskCompleted => "Task completed",
+            CommunicationKind.AgentStarted => "Agent started",
+            _ when entry.Kind == EventKind.AgentDiscovered => "Agent discovered",
+            _ when entry.Kind == EventKind.TurnCompleted => "Task completed",
+            _ => entry.Description ?? entry.SourceType
+        };
+    }
+
+    private string MarkerSymbol(SessionEvent entry) => MarkerName(entry) switch
+    {
+        "Agent created" or "Agent discovered" or "Agent started" => "+",
+        "Task assignment" => "A",
+        "Message" => "M",
+        "Result" => "R",
+        "Task completed" => "✓",
+        "Error" => "!",
+        _ => "•"
+    };
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        if (module is not null)
+        {
+            try
+            {
+                await module.InvokeVoidAsync("disconnectTimeline", chart);
+                await module.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+            }
+        }
+        dotnet?.Dispose();
+    }
+}

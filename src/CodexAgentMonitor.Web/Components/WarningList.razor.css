@@ -1,0 +1,4 @@
+.warning-list { padding: .35rem .75rem; border-inline-start: 2px solid #ca8b36; }
+.warning-list h3 { margin: 0; font-size: .95rem; }
+.warning-list summary { cursor: pointer; font-weight: 600; }
+.warning-list ul { margin: .3rem 0; padding-inline-start: 1.15rem; overflow-wrap: anywhere; }

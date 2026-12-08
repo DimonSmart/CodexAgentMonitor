@@ -1,0 +1,124 @@
+@inject LocalTelemetryIndex Index
+
+<section class="dashboard" aria-label="Projects dashboard">
+    <div class="session-header"><h2>Projects dashboard</h2></div>
+    <div class="dashboard-options">
+        <label>Filter <input type="search" @bind="filter" @bind:event="oninput" /></label>
+        <label><input type="checkbox" @bind="activeOnly" /> Active projects only</label>
+        <label>Sort <select aria-label="Sort" @bind="sort">
+            <option value="Project">Project</option><option value="Active Sessions">Active Sessions</option>
+            <option value="Running Agents">Running Agents</option><option value="Waiting Agents">Waiting Agents</option>
+            <option value="Errors">Errors</option><option value="Tool Calls">Tool Calls</option>
+            <option value="Tokens">Tokens</option><option value="Last Activity">Last Activity</option>
+        </select></label>
+        <label><input type="checkbox" @bind="descending" /> Descending</label>
+    </div>
+    <div class="dashboard-scroll">
+        <table>
+            <thead><tr><th>Project</th><th>Active Sessions</th><th>Running Agents</th><th>Waiting Agents</th><th>Errors</th><th>Tool Calls</th><th>Tokens</th><th>Last Activity</th></tr></thead>
+            <tbody>
+            @foreach (var row in VisibleRows())
+            {
+                <tr @key="row.Id">
+                    <th scope="row">
+                        <button type="button" class="dashboard-expand" aria-expanded="@expanded.Contains(row.Id)" @onclick="() => Toggle(row.Id)">@(expanded.Contains(row.Id) ? "▾" : "▸") @row.Name</button>
+                        <WarningList Assessment="row.Warnings" Origin="Origin" Compact="true" />
+                    </th>
+                    <td>@Number(row.ActiveSessions)</td><td>@Number(row.Running)</td><td>@Number(row.Waiting)</td>
+                    <td>@Number(row.Errors)</td><td>@Number(row.ToolCalls)</td><td>@Number(row.Tokens)</td><td>@Date(row.LastActivity)</td>
+                </tr>
+                @if (expanded.Contains(row.Id))
+                {
+                    @foreach (var session in row.Sessions.Where(item => item.IsActive))
+                    {
+                        <tr @key="session.Id" class="dashboard-session"><td colspan="8"><button type="button" @onclick="() => SessionSelected.InvokeAsync(session.Id)">@(session.Name ?? session.Id)</button> <span class="quiet">@session.Status · @Date(session.LastObservedAt)</span></td></tr>
+                    }
+                    @if (!row.Sessions.Any(item => item.IsActive))
+                    {
+                        <tr class="dashboard-session"><td colspan="8" class="quiet">No known active sessions.</td></tr>
+                    }
+                }
+            }
+            </tbody>
+        </table>
+        @if (!VisibleRows().Any()) { <p class="empty">No matching projects.</p> }
+    </div>
+</section>
+
+@code {
+    [CascadingParameter] private WorkspaceClock Clock { get; set; } = null!;
+    [Parameter] public DataOrigin Origin { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyList<SessionSummary> Sessions { get; set; } = [];
+    [Parameter] public long Revision { get; set; }
+    [Parameter] public IReadOnlyList<IndexUpdate> Changes { get; set; } = [];
+    [Parameter, EditorRequired] public WarningThresholds Thresholds { get; set; } = new();
+    [Parameter] public EventCallback<string> SessionSelected { get; set; }
+    private IReadOnlyList<Row> rows = [];
+    private readonly HashSet<string> expanded = [];
+    private string filter = "";
+    private string sort = "Last Activity";
+    private bool activeOnly;
+    private bool descending = true;
+    private int loadVersion;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var version = ++loadVersion;
+        var source = Origin;
+        var groups = Sessions.Where(session => !session.ProjectHidden).GroupBy(session => session.ProjectId ?? "").ToArray();
+        var loaded = new List<Row>();
+        foreach (var group in groups)
+        {
+            var sessions = group.ToArray();
+            var previous = rows.FirstOrDefault(row => row.Id == group.Key);
+            var unknownAgent = Changes.Any(change => change.SessionId is null && change.AgentId is not null &&
+                !rows.Any(row => row.AgentIds.Contains(change.AgentId)));
+            var affected = Changes.Any(change => change.SessionId is null && change.AgentId is null ||
+                sessions.Any(session => session.Id == change.SessionId) ||
+                change.AgentId is not null && previous?.AgentIds.Contains(change.AgentId) == true);
+            if (previous is not null && previous.Thresholds == Thresholds &&
+                previous.Sessions.SequenceEqual(sessions) && !affected && !unknownAgent)
+            {
+                loaded.Add(previous);
+                continue;
+            }
+            var agents = new List<AgentSummary>();
+            foreach (var session in sessions)
+                agents.AddRange(await Index.ListAgentsAsync(source, session.Id));
+            var distinct = agents.DistinctBy(agent => agent.Id).ToArray();
+            var snapshot = group.Key.Length > 0 ? await Index.ReadProjectStatisticsAsync(source, group.Key) : null;
+            var stats = snapshot?.Calculate();
+            var warnings = stats is null ? null : snapshot?.AssessWarnings(Thresholds, stats, useObservedClock: source == DataOrigin.Simulation);
+            var known = distinct.Length > 0 && distinct.All(agent => agent.Status != AgentStatus.Unknown);
+            loaded.Add(new(group.Key, sessions[0].ProjectDisplayName, sessions,
+                sessions.Any(session => session.Status == AgentStatus.Unknown) ? null : sessions.Count(session => session.IsActive),
+                known ? distinct.Count(agent => agent.Status == AgentStatus.Running) : null,
+                known ? distinct.Count(agent => agent.Status is AgentStatus.Waiting or AgentStatus.AwaitingApproval) : null,
+                stats is not null && distinct.Length > 0 ? stats.Errors : null,
+                stats is not null && distinct.Length > 0 ? stats.ToolCalls : null,
+                stats?.Tokens.Total, sessions.Max(session => session.LastObservedAt), distinct.Select(agent => agent.Id).ToHashSet(),
+                warnings, Thresholds));
+        }
+        if (version == loadVersion) rows = loaded;
+    }
+
+    private IEnumerable<Row> VisibleRows()
+    {
+        var filtered = rows.Where(row => (!activeOnly || row.ActiveSessions > 0) &&
+            (row.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) || row.Sessions.Any(s => (s.Name ?? s.Id).Contains(filter, StringComparison.OrdinalIgnoreCase))));
+        IOrderedEnumerable<Row> ordered = sort == "Project"
+            ? (descending ? filtered.OrderByDescending(row => row.Name, StringComparer.OrdinalIgnoreCase) : filtered.OrderBy(row => row.Name, StringComparer.OrdinalIgnoreCase))
+            : (descending ? filtered.OrderByDescending(Value) : filtered.OrderBy(Value));
+        return ordered.ThenBy(row => row.Name, StringComparer.OrdinalIgnoreCase);
+    }
+    private long? Value(Row row) => sort switch { "Active Sessions" => row.ActiveSessions, "Running Agents" => row.Running,
+        "Waiting Agents" => row.Waiting, "Errors" => row.Errors, "Tool Calls" => row.ToolCalls,
+        "Tokens" => row.Tokens, _ => row.LastActivity };
+    private void Toggle(string id) { if (!expanded.Add(id)) expanded.Remove(id); }
+    private static string Number(long? value) => StatisticsText.Number(value);
+    private string Date(long? value) => Clock.Format(value, precise: false);
+    private sealed record Row(string Id, string Name, IReadOnlyList<SessionSummary> Sessions, int? ActiveSessions,
+        int? Running, int? Waiting, int? Errors, int? ToolCalls, long? Tokens, long? LastActivity, IReadOnlySet<string> AgentIds,
+        WarningAssessment? Warnings, WarningThresholds Thresholds);
+}
+

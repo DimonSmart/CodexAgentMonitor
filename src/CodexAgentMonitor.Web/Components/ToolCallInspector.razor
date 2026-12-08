@@ -1,0 +1,101 @@
+@inject LocalTelemetryIndex Index
+@using CodexAgentMonitor.Collector
+@implements IDisposable
+
+<section aria-label="Tool call details">
+    <h3>Tool call</h3>
+    <dl>
+        <dt>Tool</dt><dd>@(details.Tool ?? "N/A")</dd>
+        <dt>MCP server</dt><dd>@(details.Server ?? "N/A")</dd>
+    </dl>
+    @if (loading)
+    {
+        <p class="quiet" role="status">Loading tool call data…</p>
+    }
+    @if (unavailable)
+    {
+        <p class="quiet" role="status">Original tool call data unavailable.</p>
+    }
+    @if (deferred)
+    {
+        <MudButton Variant="Variant.Outlined" Disabled="loading" OnClick="LoadLargeAsync">Load large tool call data</MudButton>
+    }
+    @if (unavailable)
+    {
+        <MudButton Variant="Variant.Outlined" Disabled="loading" OnClick="LoadAsync">Retry original data</MudButton>
+    }
+    @if (loaded)
+    {
+        <ToolCallContent Label="Arguments" Content="@details.Arguments" Copyable="true" />
+        @if (Activity.Kind == ActivityKind.CommandExecution)
+        {
+            <ToolCallContent Label="Command" Content="@details.Command" Copyable="true" />
+            <ToolCallContent Label="Output" Content="@details.Output" Copyable="true" />
+        }
+        <ToolCallContent Label="Result" Content="@details.Result" Copyable="true" />
+        <ToolCallContent Label="Error message" Content="@details.Error" />
+    }
+</section>
+
+@code {
+    [Parameter] public DataOrigin Origin { get; set; }
+    [Parameter, EditorRequired] public string SessionId { get; set; } = "";
+    [Parameter, EditorRequired] public Activity Activity { get; set; } = new();
+
+    private readonly CancellationTokenSource lifetime = new();
+    private Activity? currentActivity;
+    private CodexToolPayload details = new();
+    private bool includeLarge;
+    private bool loading;
+    private bool loaded;
+    private bool unavailable;
+    private bool deferred;
+    private int loadVersion;
+
+    protected override Task OnParametersSetAsync()
+    {
+        if (currentActivity == Activity)
+            return Task.CompletedTask;
+        currentActivity = Activity;
+        return LoadAsync();
+    }
+
+    private Task LoadLargeAsync()
+    {
+        includeLarge = true;
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var version = ++loadVersion;
+        loading = true;
+        var token = lifetime.Token;
+        try
+        {
+            var originals = await Index.ReadActivityOriginalsAsync(Origin, SessionId, Activity.AgentId, Activity.Id,
+                includeLarge, token);
+            var formatted = await Task.Run(() => ToolCallDetails.Format(originals, token), token);
+            if (version != loadVersion || token.IsCancellationRequested)
+                return;
+            details = formatted;
+            loaded = true;
+            deferred = originals.Any(item => item.Deferred);
+            unavailable = originals.Any(item => !item.Deferred && item.Json is null);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (version == loadVersion)
+                loading = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

@@ -1,0 +1,82 @@
+@using CodexAgentMonitor.Simulation
+@implements IDisposable
+@inject SimulationPlayback Playback
+
+@{
+    var state = Playback.State;
+}
+
+<section class="simulation-bar" aria-label="Simulation controls">
+    <label>
+        Scenario
+        <select value="@(state.CanStart ? selection : state.Scenario ?? selection)" @onchange="SelectScenario"
+                disabled="@(!state.CanStart)">
+            @foreach (var (kind, title) in Scenarios)
+            {
+                <option value="@kind">@title</option>
+            }
+        </select>
+    </label>
+    <label>
+        Speed
+        <select value="@state.Speed" @onchange="ChangeSpeedAsync" disabled="@(state.Status == PlaybackStatus.Resetting)">
+            @foreach (var speed in Enum.GetValues<SimulationSpeed>())
+            {
+                <option value="@speed">@((int)speed)x</option>
+            }
+        </select>
+    </label>
+    <div class="simulation-actions">
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@(!state.CanStart)" OnClick="StartAsync">Start</MudButton>
+        <MudButton Disabled="@(state.Status != PlaybackStatus.Running)" OnClick="Playback.PauseAsync">Pause</MudButton>
+        <MudButton Disabled="@(state.Status != PlaybackStatus.Paused)" OnClick="Playback.ResumeAsync">Resume</MudButton>
+        <MudButton Disabled="@(state.Status == PlaybackStatus.Resetting)" OnClick="Playback.ResetAsync">Reset</MudButton>
+    </div>
+    <span class="quiet" role="status">@state.Status</span>
+</section>
+
+@code {
+    [Parameter] public EventCallback<string> Started { get; set; }
+
+    private static readonly (SimulationScenarioKind Kind, string Title)[] Scenarios =
+    [
+        (SimulationScenarioKind.SingleAgent, "Single agent"),
+        (SimulationScenarioKind.ParallelAgents, "Two parallel subagents"),
+        (SimulationScenarioKind.NestedAgents, "Nested agent hierarchy"),
+        (SimulationScenarioKind.SequentialAgents, "Sequential agents"),
+        (SimulationScenarioKind.Reactivation, "Agent reactivation"),
+        (SimulationScenarioKind.LongWait, "Long wait"),
+        (SimulationScenarioKind.ToolRetry, "Tool failure and retry"),
+        (SimulationScenarioKind.MultipleProjects, "Multiple active projects"),
+        (SimulationScenarioKind.LargeSession, "Large session"),
+        (SimulationScenarioKind.IncompleteTelemetry, "Incomplete and out-of-order telemetry")
+    ];
+
+    private SimulationScenarioKind selection = SimulationScenarioKind.ParallelAgents;
+
+    protected override void OnInitialized()
+    {
+        selection = Playback.State.Scenario ?? selection;
+        Playback.Changed += OnPlaybackChanged;
+    }
+
+    private void SelectScenario(ChangeEventArgs args)
+    {
+        if (Enum.TryParse<SimulationScenarioKind>(args.Value?.ToString(), out var scenario) && Enum.IsDefined(scenario))
+            selection = scenario;
+    }
+
+    private Task ChangeSpeedAsync(ChangeEventArgs args) =>
+        Enum.TryParse<SimulationSpeed>(args.Value?.ToString(), out var speed) && Enum.IsDefined(speed)
+            ? Playback.SetSpeedAsync(speed) : Task.CompletedTask;
+
+    private async Task StartAsync()
+    {
+        if (await Playback.StartScenarioAsync(selection) is { } id)
+            await Started.InvokeAsync(id);
+    }
+
+    private void OnPlaybackChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Playback.Changed -= OnPlaybackChanged;
+}

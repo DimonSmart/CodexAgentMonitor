@@ -73,12 +73,12 @@
                         </div>
                     </div>
                     <div class="session-summary quiet" aria-label="Session statistics">
-                        <span>Current turn duration @CurrentTurnDuration()</span>
+                        <span>Current turn: Duration @CurrentTurnDuration()</span>
                         <span>Session totals:</span>
-                        <span>@StatisticsText.Number(sessionStatistics?.Agents) agents</span>
-                        <span>@StatisticsText.Number(sessionStatistics?.ToolCalls) tool calls</span>
-                        <span>@StatisticsText.Number(sessionStatistics?.Errors) errors</span>
-                        <span>@StatisticsText.Number(sessionStatistics?.Tokens.Total) tokens</span>
+                        <span>@StatisticsText.Number(headerStatistics?.Agents) agents</span>
+                        <span>@StatisticsText.Number(headerStatistics?.ToolCalls) tool calls</span>
+                        <span>@StatisticsText.Number(headerStatistics?.Errors) errors</span>
+                        <span>@StatisticsText.Number(headerStatistics?.TotalTokens) tokens</span>
                     </div>
                     @if (view == SessionView.Statistics)
                     {
@@ -96,7 +96,15 @@
                     }
                     else
                     {
-                        <WarningList Snapshot="statisticsSnapshot" Statistics="sessionStatistics" Origin="origin" Thresholds="warningThresholds" Compact="true" />
+                        @if (showTimelineWarnings)
+                        {
+                            <WarningList Snapshot="statisticsSnapshot" Statistics="sessionStatistics" Origin="origin" Thresholds="warningThresholds" Compact="true" />
+                            <button class="warning-toggle" type="button" @onclick="ToggleTimelineWarningsAsync">Hide telemetry warnings</button>
+                        }
+                        else
+                        {
+                            <button class="warning-toggle" type="button" @onclick="ToggleTimelineWarningsAsync">Show telemetry warnings</button>
+                        }
                         <div class="execution-workspace" hidden="@detailMode">
                             <AgentExecutionTimeline @key="(origin, selected.Id)" Origin="origin" Session="selected" Agents="agents"
                                                     Executions="executions" Preferences="timelinePreferences"
@@ -180,6 +188,8 @@
     private WorkspaceClock clock = new(ClockFormat.TwentyFourHour);
     private SessionView view;
     private bool showProject;
+    private LocalTelemetryIndex.SessionHeaderStatistics? headerStatistics;
+    private bool showTimelineWarnings;
     private StatisticsSnapshot? statisticsSnapshot;
     private ExecutionStatistics? sessionStatistics;
     private ExecutionStatistics? projectStatistics;
@@ -198,11 +208,16 @@
 
     private string CurrentTurnDuration()
     {
-        if (selectedId is null || statisticsSnapshot is null)
-            return "N/A";
+        if (selectedId is null) return "N/A";
+        var root = agents.FirstOrDefault(a => a.SessionId == selectedId && a.ParentId is null);
+        var turn = executions.Where(s => s.AgentId == root?.Id && s.TurnId is not null)
+            .OrderByDescending(s => s.StartedAt ?? s.EndedAt).ThenByDescending(s => s.EndedAt).FirstOrDefault();
+        if (turn?.StartedAt is not { } start) return "N/A";
+        if (turn.EndedAt is { } end)
+            return end < start ? "N/A" : StatisticsText.Duration(end - start,
+                turn.StartConfidence != Confidence.Exact || turn.EndConfidence != Confidence.Exact);
         var now = origin == DataOrigin.Simulation ? Playback.CurrentTime(selectedId) : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var duration = statisticsSnapshot.CurrentTurnDuration(selectedId, now);
-        return StatisticsText.Duration(duration.Milliseconds, duration.Confidence == Confidence.Estimated);
+        return turn.IsActive && now >= start ? StatisticsText.Duration(now - start, true) : "N/A";
     }
 
     private async Task RefreshClockAsync()
@@ -236,6 +251,7 @@
             showProject = false;
         }
         ApplyPreferences(value);
+        await LoadAsync();
     }
 
     private async Task SaveTimelinePreferencesAsync(TimelinePreferences value)
@@ -352,7 +368,10 @@
         {
             var projection = selection is not null ? await Index.ListExecutionsAsync(source, selection, rows) : [];
             if (version != loadVersion || disposed) return;
+            var header = selection is not null ? await Index.ReadSessionHeaderStatisticsAsync(source, selection, rows) : null;
+            if (version != loadVersion || disposed) return;
             executions = projection;
+            headerStatistics = header;
             executionSelection = (source, selection);
             if (selectedExecutionId is not null && SelectedExecution is null) selectedExecutionId = null;
             if (detailExecution is not null)
@@ -360,11 +379,17 @@
         }
         StatisticsSnapshot? snapshot = statisticsSnapshot;
         var stats = sessionStatistics;
-        if (updateSessionStatistics || statisticsSelection != (source, selection))
+        var needsStatistics = view is SessionView.Statistics or SessionView.Events ||
+            showTimelineWarnings || (selectedAgentId is not null && selectedExecutionId is null && selectedActivityId is null && selectedEvent is null);
+        if (!needsStatistics)
+        {
+            snapshot = null;
+            stats = null;
+        }
+        else if (snapshot is null || updateSessionStatistics || statisticsSelection != (source, selection))
         {
             snapshot = selection is not null ? await Index.ReadSessionStatisticsAsync(source, selection) : null;
-            if (version != loadVersion || disposed)
-                return;
+            if (version != loadVersion || disposed) return;
             stats = snapshot?.Calculate();
         }
         var project = summaries.FirstOrDefault(item => item.Id == selection)?.ProjectId;
@@ -408,6 +433,9 @@
 
     private void ClearStatistics()
     {
+        executionSelection = null;
+        headerStatistics = null;
+        showTimelineWarnings = false;
         statisticsSelection = null;
         statisticsSnapshot = null;
         sessionStatistics = null;
@@ -480,12 +508,13 @@
         await LoadAsync();
     }
 
-    private void ShowEvents()
+    private async Task ShowEvents()
     {
         timelineFocus = null;
         navigationVersion++;
         showProject = false;
         view = SessionView.Events;
+        await LoadAsync();
     }
 
     private void ShowTimeline()
@@ -499,11 +528,18 @@
         view = SessionView.Timeline;
     }
 
-    private void ShowStatistics()
+    private async Task ShowStatistics()
     {
         timelineFocus = null;
         navigationVersion++;
         view = SessionView.Statistics;
+        await LoadAsync();
+    }
+
+    private async Task ToggleTimelineWarningsAsync()
+    {
+        showTimelineWarnings = !showTimelineWarnings;
+        await LoadAsync();
     }
 
     private async Task SelectStatisticsScopeAsync(bool project)
@@ -563,8 +599,8 @@
         overviewExecutionId = null;
         detailMode = true;
         detailAgentId = entry.AgentId;
-        await SelectActivityAsync(activity);
         timelineFocus = new(activity, entry.At);
+        if (inspectorPanel is not null) await inspectorPanel.OpenAsync();
     }
 
     private void OnIndexUpdated(IndexUpdate update)

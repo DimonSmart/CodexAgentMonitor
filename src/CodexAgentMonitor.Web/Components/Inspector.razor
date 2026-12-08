@@ -14,7 +14,7 @@
     {
         <h3>Execution</h3>
         <dl>
-            <dt>Task</dt><dd>@Value(assignment ?? execution.Label)</dd>
+            <dt>Task</dt><dd>@Value(assignment ?? (execution.Label is { } label ? EventRedaction.Text(label) : null))</dd>
             <dt>ID</dt><dd>@execution.Id</dd>
             <dt>Agent</dt><dd>@execution.AgentId</dd>
             <dt>Model</dt><dd>Historical model: N/A</dd>
@@ -33,7 +33,7 @@
         <MudButton Variant="Variant.Outlined" OnClick="ViewActivity">Inspect Execution</MudButton>
         @foreach (var child in Executions.Where(s => s.ParentExecutionId == execution.Id))
         {
-            <button type="button" @onclick="() => ExecutionSelected.InvokeAsync(child)">@Value(child.Label ?? child.AgentId)</button>
+            <button type="button" @onclick="() => ExecutionSelected.InvokeAsync(child)">@Value(EventRedaction.Text(child.Label ?? child.AgentId))</button>
         }
     }
     else if (SelectedActivity is { } activity)
@@ -103,7 +103,7 @@
             <h3>Executions</h3>
             @foreach (var execution in Executions.Where(s => s.AgentId == agent.Id))
             {
-                <div><button type="button" @onclick="() => ExecutionSelected.InvokeAsync(execution)">@Time(execution.StartedAt) · @Value(execution.Label) · @execution.Outcome</button></div>
+                <div><button type="button" @onclick="() => ExecutionSelected.InvokeAsync(execution)">@Time(execution.StartedAt) · @Value(execution.Label is { } label ? EventRedaction.Text(label) : null) · @execution.Outcome</button></div>
             }
         </section>
         @if (agentStatistics is { } statistics)
@@ -167,6 +167,7 @@
     private AgentTab agentTab;
     private string? assignment;
     private int assignmentRequest;
+    private (DataOrigin Origin, string? Session, string? Agent, string? Execution, long Revision)? assignmentKey;
 
     private bool includeSubagents;
     private string? statisticsAgent;
@@ -188,6 +189,9 @@
 
     protected override async Task OnParametersSetAsync()
     {
+        var key = (Origin, Session?.Id, SelectedAgentId, SelectedExecution?.Id, EventRevision);
+        if (assignmentKey == key) return;
+        assignmentKey = key;
         var request = ++assignmentRequest;
         assignment = null;
         if (Session is null || SelectedAgentId is not { } id)

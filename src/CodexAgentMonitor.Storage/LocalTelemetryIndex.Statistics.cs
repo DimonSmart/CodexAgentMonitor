@@ -6,6 +6,43 @@ namespace CodexAgentMonitor.Storage;
 
 public sealed partial class LocalTelemetryIndex
 {
+    public sealed record SessionHeaderStatistics(int Agents, int ToolCalls, int Errors, long? TotalTokens);
+
+    // Overview statistics do not materialize the operation or event timeline.
+    public async Task<SessionHeaderStatistics> ReadSessionHeaderStatisticsAsync(DataOrigin origin, string sessionId,
+        IReadOnlyList<AgentSummary> agents, CancellationToken token = default)
+    {
+        await using var db = await OpenAsync(origin, token);
+        await using var transaction = db.BeginTransaction(deferred: true);
+        using var rows = await db.QueryMultipleAsync(new CommandDefinition($"""
+            {SessionAgents}
+            SELECT count(*) FROM (
+                SELECT DISTINCT e.AgentId, e.ActivityId FROM tree JOIN Events e ON e.AgentId = tree.Id
+                WHERE e.ActivityId IS NOT NULL AND (
+                    e.Kind IN (@requested, @result) OR
+                    e.SourceType IN ('event_msg/item_completed/CommandExecution', 'event_msg/item_completed/FileChange',
+                        'event_msg/item_completed/McpToolCall', 'event_msg/item_completed/CollabAgentToolCall',
+                        'event_msg/item_completed/Extension'))
+            );
+            {SessionAgents}
+            SELECT count(*) FROM tree JOIN Activities a ON a.AgentId = tree.Id WHERE a.Status = 'failed';
+            {SessionAgents}
+            SELECT e.AgentId, e.OperationId AS ResponseId, e.ObservedAt,
+                e.SourceType = 'event_msg/token_count' AS Cumulative,
+                e.InputTokens, e.CachedInputTokens, e.OutputTokens, e.ReasoningTokens, e.TotalTokens
+            FROM tree JOIN Events e ON e.AgentId = tree.Id WHERE e.Kind = @tokens
+            ORDER BY e.ObservedAt DESC, e.Id;
+            """, new { sessionId, requested = EventKind.ToolRequested, result = EventKind.ToolResult, tokens = EventKind.Tokens },
+            transaction, cancellationToken: token));
+        var calls = await rows.ReadSingleAsync<int>();
+        var errors = await rows.ReadSingleAsync<int>();
+        var tokens = (await rows.ReadAsync<TokenRow>()).Select(row => new TokenReading(row.AgentId, row.ResponseId,
+            row.ObservedAt, row.Cumulative, new(row.InputTokens, row.CachedInputTokens, row.OutputTokens,
+                row.ReasoningTokens, row.TotalTokens))).ToArray();
+        var usage = new StatisticsSnapshot(agents, [], [], tokens, []).Calculate().Tokens;
+        return new(agents.Count, calls, errors, usage.Total);
+    }
+
     public Task<StatisticsSnapshot> ReadSessionStatisticsAsync(DataOrigin origin, string sessionId,
         CancellationToken token = default) => ReadStatisticsAsync(origin, "SessionId = @scopeId", sessionId, token);
 

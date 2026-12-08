@@ -44,11 +44,14 @@ public static class AgentExecutionReconstruction
             .Select(g => g.Aggregate((a, b) => a.Merge(b))).ToLookup(a => a.AgentId);
         var spans = new List<AgentExecutionSpan>();
         var byId = agents.ToDictionary(a => a.Id, StringComparer.Ordinal);
+        var byAgent = events.ToLookup(e => e.AgentId);
+        var identities = agents.SelectMany(a => new[] { (Key: a.Id, Id: a.Id), (Key: a.Path, Id: a.Id) })
+            .Where(x => x.Key is not null).ToLookup(x => x.Key!, x => x.Id, StringComparer.Ordinal);
         string? Resolve(string? value)
         {
             if (value is null) return null;
-            var matches = agents.Where(a => a.Id == value || a.Path == value).Take(2).ToArray();
-            return matches.Length == 1 ? matches[0].Id : null;
+            var matches = identities[value].Distinct(StringComparer.Ordinal).Take(2).ToArray();
+            return matches.Length == 1 ? matches[0] : null;
         }
         var lifecycle = events.Where(e => e.At.HasValue && e.Communication?.Kind is
                 CommunicationKind.AgentStarted or CommunicationKind.AgentTaskCompleted or CommunicationKind.Interrupt)
@@ -58,7 +61,7 @@ public static class AgentExecutionReconstruction
 
         foreach (var agent in agents)
         {
-            var own = events.Where(e => e.AgentId == agent.Id).ToArray();
+            var own = byAgent[agent.Id].ToArray();
             var ownSpans = activities[agent.Id].Where(a => a.Kind == ActivityKind.Turn)
                 .Select(a =>
                 {
@@ -67,6 +70,9 @@ public static class AgentExecutionReconstruction
                     var ended = a.EndedAt;
                     var outcome = ended.HasValue ? Outcome(a.Status) : ExecutionOutcome.Unknown;
                     if (proof.Any(e => e.Kind == EventKind.TurnCancelled)) outcome = ExecutionOutcome.Cancelled;
+                    else if (proof.Any(e => e.Kind == EventKind.TurnCompleted && e.Status == "failed")) outcome = ExecutionOutcome.Failed;
+                    else if (ended.HasValue && outcome == ExecutionOutcome.Unknown && proof.Any(e => e.Kind == EventKind.TurnCompleted))
+                        outcome = ExecutionOutcome.Completed;
                     var confirmed = own.Where(e => a.TurnId is not null && e.TurnId == a.TurnId && e.At.HasValue &&
                         (!a.StartedAt.HasValue || e.At >= a.StartedAt) && (!ended.HasValue || e.At <= ended))
                         .Select(e => e.At).Append(a.StartedAt).Max();
@@ -134,6 +140,31 @@ public static class AgentExecutionReconstruction
                 };
             }
 
+            // Unidentified turn boundaries remain distinct evidence; do not infer a turn ID.
+            AgentExecutionSpan? unidentified = null;
+            foreach (var e in own.Where(e => e.TurnId is null && e.At.HasValue && e.Kind is
+                EventKind.TurnStarted or EventKind.TurnCompleted or EventKind.TurnCancelled))
+            {
+                if (e.Kind == EventKind.TurnStarted)
+                {
+                    if (unidentified is null)
+                        unidentified = new($"{agent.Id}/event:{e.EventId}", agent.Id, null, e.At, null, e.At,
+                            Confidence.Estimated, Confidence.Unknown, AgentStatus.Unknown, ExecutionOutcome.Unknown)
+                            { Evidence = [e.Evidence] };
+                }
+                else
+                {
+                    var outcome = e.Kind == EventKind.TurnCancelled ? ExecutionOutcome.Cancelled :
+                        e.Status == "failed" ? ExecutionOutcome.Failed : ExecutionOutcome.Completed;
+                    var span = unidentified ?? new($"{agent.Id}/event:{e.EventId}", agent.Id, null, null, null, null,
+                        Confidence.Unknown, Confidence.Unknown, AgentStatus.Unknown, ExecutionOutcome.Unknown);
+                    AddFallback(span with { EndedAt = e.At, ConfirmedThrough = e.At, EndConfidence = Confidence.Estimated,
+                        State = EndState(outcome), Outcome = outcome, Evidence = [.. span.Evidence, e.Evidence] });
+                    unidentified = null;
+                }
+            }
+            if (unidentified is not null) AddFallback(unidentified);
+
             var ordered = ownSpans.OrderBy(s => s.StartedAt ?? s.EndedAt).ThenBy(s => s.Id, StringComparer.Ordinal).ToArray();
             for (var i = 0; i < ordered.Length; i++)
             {
@@ -141,7 +172,7 @@ public static class AgentExecutionReconstruction
                 var isLast = i == ordered.Length - 1;
                 // Current agent status only describes the latest episode, never historical episodes.
                 if (span.IsOpen && isLast && agent.Status is AgentStatus.Running or AgentStatus.Waiting or AgentStatus.AwaitingApproval)
-                    span = span with { State = agent.Status };
+                    span = span with { State = agent.Status, ConfirmedThrough = Max(span.ConfirmedThrough, agent.LastObservedAt) };
                 var phases = activities[agent.Id].Where(a => a.Kind == ActivityKind.WaitingForAgents &&
                     a.StartedAt.HasValue && span.StartedAt.HasValue && a.StartedAt >= span.StartedAt &&
                     (span.EndedAt is null || a.StartedAt <= span.EndedAt) &&
@@ -202,6 +233,8 @@ public static class AgentExecutionReconstruction
             return span;
         }).OrderBy(s => s.StartedAt ?? s.EndedAt).ThenBy(s => s.Id, StringComparer.Ordinal).ToArray();
     }
+
+    private static long? Max(long? first, long? second) => first is { } a && second is { } b ? Math.Max(a, b) : first ?? second;
 
     private static Confidence Boundary(long? at, bool exact) =>
         at is null ? Confidence.Unknown : exact ? Confidence.Exact : Confidence.Estimated;

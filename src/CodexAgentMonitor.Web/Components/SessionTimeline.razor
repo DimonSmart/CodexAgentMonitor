@@ -173,14 +173,14 @@
         if (revision == -1)
         {
             follow = Preferences.FollowLive;
-            if (Preferences.DefaultScale != TimelineScale.FitSession)
+            if (ExecutionScope is null && Preferences.DefaultScale != TimelineScale.FitSession)
             {
                 to = sessionRange.To;
                 from = to - (Preferences.DefaultScale == TimelineScale.LastMinute ? 60_000 : 300_000);
                 automaticRange = false;
             }
         }
-        if (revision == -1 && Preferences.DefaultScale != TimelineScale.FitSession)
+        if (revision == -1 && ExecutionScope is null && Preferences.DefaultScale != TimelineScale.FitSession)
         {
             rendered.Clear(); renderedEvents.Clear();
         }
@@ -327,8 +327,9 @@
             var activities = await Index.ListActivitiesAsync(Origin, missing, first, last, request.CancellationToken);
             request.CancellationToken.ThrowIfCancellationRequested();
             var events = await Index.ListTimelineEventsAsync(Origin, missing, first, last, request.CancellationToken);
-            var grouped = activities.Where(activity => ExecutionScope?.TurnId is not { } turn || activity.TurnId == turn).ToLookup(activity => activity.AgentId);
-            var eventGroups = events.Where(entry => ExecutionScope?.TurnId is not { } turn || entry.TurnId == turn).ToLookup(entry => entry.AgentId);
+            var grouped = activities.Where(activity => InExecution(activity.TurnId, activity.StartedAt ?? activity.EndedAt,
+                activity.EndedAt ?? activity.ConfirmedThrough ?? activity.StartedAt)).ToLookup(activity => activity.AgentId);
+            var eventGroups = events.Where(entry => InExecution(entry.TurnId, entry.ObservedAt, entry.ObservedAt)).ToLookup(entry => entry.AgentId);
             foreach (var id in missing)
                 {
                 rendered[id] = Place(grouped[id], first, last);
@@ -341,6 +342,13 @@
         var result = visible.Select(row => new TimelineRow(row.Agent, row.Depth, row.HasChildren,
             rendered.GetValueOrDefault(row.Agent.Id) ?? [], renderedEvents.GetValueOrDefault(row.Agent.Id) ?? [])).ToArray();
         return new ItemsProviderResult<TimelineRow>(result, count);
+    }
+
+    private bool InExecution(string? turnId, long? start, long? end)
+    {
+        if (ExecutionScope is not { } span) return true;
+        if (span.TurnId is { } turn) return turnId == turn;
+        return start.HasValue && end.HasValue && span.Intersects(start.Value, end.Value);
     }
 
     private static IReadOnlyList<Placement> Place(IEnumerable<Activity> activities, long from, long to)

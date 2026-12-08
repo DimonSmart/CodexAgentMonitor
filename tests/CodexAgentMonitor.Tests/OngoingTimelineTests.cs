@@ -71,6 +71,8 @@ public sealed class OngoingTimelineTests
             await using var browser = await playwright.Chromium.LaunchAsync();
             var page = await browser.NewPageAsync();
             await page.RunAndWaitForWebSocketAsync(() => page.GotoAsync(client.BaseAddress!.ToString(), new() { WaitUntil = WaitUntilState.DOMContentLoaded }));
+            await page.GetByRole(AriaRole.Region, new() { Name = "Agent Execution" }).GetByRole(AriaRole.Button, new() { NameRegex = new("^Select agent") }).First.ClickAsync();
+            await page.GetByRole(AriaRole.Button, new() { Name = "View Activity", Exact = true }).ClickAsync();
             var timeline = page.GetByRole(AriaRole.Region, new() { Name = "Execution timeline" });
             var operation = timeline.Locator("rect.activity").Filter(new() { Has = page.Locator("title", new() { HasText = "ongoing" }) });
             await Expect(operation).ToHaveCountAsync(1);
@@ -105,6 +107,8 @@ public sealed class OngoingTimelineTests
             await using var browser = await playwright.Chromium.LaunchAsync();
             var page = await browser.NewPageAsync();
             await page.RunAndWaitForWebSocketAsync(() => page.GotoAsync(client.BaseAddress!.ToString(), new() { WaitUntil = WaitUntilState.DOMContentLoaded }));
+            await page.GetByRole(AriaRole.Region, new() { Name = "Agent Execution" }).GetByRole(AriaRole.Button, new() { NameRegex = new("^Select agent") }).First.ClickAsync();
+            await page.GetByRole(AriaRole.Button, new() { Name = "View Activity", Exact = true }).ClickAsync();
             var timeline = page.GetByRole(AriaRole.Region, new() { Name = "Execution timeline" });
             var chart = timeline.Locator(".timeline-scroll");
             var lanePage = timeline.GetByLabel("Lane page for Root");

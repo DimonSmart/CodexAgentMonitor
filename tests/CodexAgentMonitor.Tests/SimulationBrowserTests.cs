@@ -42,7 +42,7 @@ public sealed class SimulationBrowserTests
             var speed = controls.GetByLabel("Speed");
             var status = controls.GetByRole(AriaRole.Status);
             ILocator Control(string label) => controls.GetByRole(AriaRole.Button, new() { Name = label, Exact = true });
-            await Expect(selector.Locator("option")).ToHaveCountAsync(10);
+            await Expect(selector.Locator("option")).ToHaveCountAsync(11);
             await Expect(speed).ToHaveValueAsync("X1");
             await Expect(selector).ToHaveValueAsync("ParallelAgents");
             await Expect(navigation.GetByText("No simulations yet.")).ToBeVisibleAsync();
@@ -51,23 +51,25 @@ public sealed class SimulationBrowserTests
             await selector.SelectOptionAsync("ToolRetry");
             await Control("Start").ClickAsync();
             await Expect(status).ToHaveTextAsync("Running");
+            var overview = page.GetByRole(AriaRole.Region, new() { Name = "Agent Execution" });
             var timeline = page.GetByRole(AriaRole.Region, new() { Name = "Execution timeline" });
-            ILocator AgentRow(string name) => timeline.GetByRole(AriaRole.Button, new() { Name = $"Select agent {name}", Exact = true });
+            ILocator AgentRow(string name) => overview.GetByRole(AriaRole.Button, new() { Name = $"Select agent {name}", Exact = true });
             await Expect(AgentRow("Build agent")).ToBeVisibleAsync();
             await Control("Pause").ClickAsync();
             await Expect(status).ToHaveTextAsync("Paused");
             var inspector = page.GetByRole(AriaRole.Complementary, new() { Name = "Inspector" });
-            await Expect(inspector.GetByRole(AriaRole.Heading, new() { Name = "Session" })).ToBeVisibleAsync();
+            await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Expand Inspector" })).ToBeVisibleAsync();
             await AgentRow("Build agent").ClickAsync();
             await Expect(inspector.GetByRole(AriaRole.Heading, new() { Name = "Agent" })).ToBeVisibleAsync();
             await Expect(inspector.GetByText("Model", new() { Exact = true }).Locator("+ dd")).ToHaveTextAsync("N/A");
             await Expect(inspector.Locator("dt", new() { HasText = "Children" }).Locator("+ dd")).ToHaveTextAsync("0");
-            var turn = timeline.GetByRole(AriaRole.Button, new() { NameRegex = new("^Turn") });
+            var turn = overview.Locator(".execution-span").First;
             await turn.FocusAsync();
             await page.Keyboard.PressAsync("Enter");
-            await Expect(inspector.GetByRole(AriaRole.Heading, new() { Name = "Activity" })).ToBeVisibleAsync();
+            await Expect(inspector.GetByRole(AriaRole.Heading, new() { Name = "Execution" })).ToBeVisibleAsync();
             await Expect(inspector.Locator("dt", new() { HasText = "Ended" }).Locator("+ dd")).ToHaveTextAsync("N/A");
             await Expect(Control("Start")).ToBeDisabledAsync();
+            await inspector.GetByRole(AriaRole.Button, new() { Name = "Inspect Execution" }).ClickAsync();
             foreach (var value in new[] { "X5", "X10", "X50" })
             {
                 await speed.SelectOptionAsync(value);
@@ -86,8 +88,7 @@ public sealed class SimulationBrowserTests
             Assert.Equal(pausedFrom, await liveChart.GetAttributeAsync("data-from"));
             Assert.Equal(pausedTo, await liveChart.GetAttributeAsync("data-to"));
             await timeline.GetByRole(AriaRole.Button, new() { Name = "Fit to session" }).ClickAsync();
-            await Expect(inspector.Locator("dt", new() { HasText = "Status" }).Locator("+ dd")).ToHaveTextAsync("completed");
-            await Expect(inspector.Locator("dt", new() { HasText = "Confidence" }).Locator("+ dd")).ToHaveTextAsync("Exact");
+            await Expect(inspector.Locator("dt", new() { HasText = "Outcome" }).Locator("+ dd")).ToHaveTextAsync("Completed");
             await Expect(timeline.GetByRole(AriaRole.Button, new() { NameRegex = new("Build \\(first attempt\\).*failed") }))
                 .ToBeVisibleAsync();
             await Expect(timeline.GetByRole(AriaRole.Button, new() { NameRegex = new("Build \\(retry\\).*completed") }))
@@ -119,8 +120,10 @@ public sealed class SimulationBrowserTests
             await timeline.GetByLabel("Time format").SelectOptionAsync("relative");
             await Expect(timeline.Locator(".ticks time").First).ToContainTextAsync("+");
             await timeline.GetByLabel("Filter agents").SelectOptionAsync("sub");
-            await Expect(AgentRow("Build agent")).ToHaveCountAsync(0);
+            await Expect(timeline.GetByRole(AriaRole.Button, new() { Name = "Select agent Build agent" })).ToHaveCountAsync(0);
             await timeline.GetByLabel("Filter agents").SelectOptionAsync("all");
+            await Expect(timeline.GetByRole(AriaRole.Button, new() { Name = "Select agent Build agent" })).ToBeVisibleAsync();
+            await page.GetByRole(AriaRole.Button, new() { Name = "Back to Agent Execution" }).ClickAsync();
             await Expect(AgentRow("Build agent")).ToBeVisibleAsync();
             await navigation.GetByRole(AriaRole.Button, new() { NameRegex = new("Build agent") }).ClickAsync();
             await Expect(inspector.GetByRole(AriaRole.Heading, new() { Name = "Session" })).ToBeVisibleAsync();
@@ -145,7 +148,7 @@ public sealed class SimulationBrowserTests
             await Control("Reset").ClickAsync();
             await Expect(status).ToHaveTextAsync("Ready");
             await Expect(navigation.GetByText("No simulations yet.")).ToBeVisibleAsync();
-            await Expect(timeline).ToHaveCountAsync(0);
+            await Expect(overview).ToHaveCountAsync(0);
             await page.GetByRole(AriaRole.Button, new() { Name = "Codex", Exact = true }).ClickAsync();
             await Expect(navigation.GetByRole(AriaRole.Button, new() { NameRegex = new("cli-example") })).ToBeVisibleAsync();
         }

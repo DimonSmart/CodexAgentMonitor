@@ -31,7 +31,7 @@ public sealed class DashboardBrowserTests
 
             var timelinePage = await OpenPage();
             var dashboardPage = await OpenPage();
-            var timeline = timelinePage.GetByRole(AriaRole.Region, new() { Name = "Execution timeline" });
+            var timeline = timelinePage.GetByRole(AriaRole.Region, new() { Name = "Agent Execution" });
             var status = timeline.GetByRole(AriaRole.Button, new() { Name = "Select agent Main agent" }).Locator(".agent-details");
             await Expect(status).ToHaveTextAsync("Running");
             await dashboardPage.GetByRole(AriaRole.Button, new() { Name = "Dashboard", Exact = true }).ClickAsync();
@@ -94,7 +94,7 @@ public sealed class DashboardBrowserTests
             var session = dashboard.Locator(".dashboard-session button").First;
             await Expect(session).ToBeVisibleAsync();
             await session.ClickAsync();
-            await Expect(page.GetByRole(AriaRole.Region, new() { Name = "Execution timeline" })).ToBeVisibleAsync();
+            await Expect(page.GetByRole(AriaRole.Region, new() { Name = "Agent Execution" })).ToBeVisibleAsync();
             await Button("Dashboard").ClickAsync();
             await controls.GetByLabel("Speed").SelectOptionAsync("X50");
             await Button("Resume").ClickAsync();

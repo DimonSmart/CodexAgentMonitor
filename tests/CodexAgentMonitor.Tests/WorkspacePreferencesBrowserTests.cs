@@ -56,6 +56,7 @@ public sealed class WorkspacePreferencesBrowserTests
                     await Expect(diagnostics.GetByText("Indexed sources:", new() { Exact = false })).ToBeVisibleAsync();
                     await session.ClickAsync();
                     await Expect(page.GetByRole(AriaRole.Region, new() { Name = "Session events" })).ToBeVisibleAsync();
+                    await Button("Expand Inspector").ClickAsync();
                     await Expect(inspector.Locator("dt", new() { HasText = "Started" }).Locator("+ dd"))
                         .ToHaveTextAsync(new System.Text.RegularExpressions.Regex(@"\d\s[AP]M$"));
 
@@ -66,7 +67,7 @@ public sealed class WorkspacePreferencesBrowserTests
                     await page.Mouse.DownAsync();
                     await page.Mouse.MoveAsync(handle.X + handle.Width / 2 - 60, handle.Y + handle.Height / 2, new() { Steps = 4 });
                     await page.Mouse.UpAsync();
-                    await Expect(Handle("Inspector")).ToHaveAttributeAsync("aria-valuenow", "348");
+                    await Expect(Handle("Inspector")).ToHaveAttributeAsync("aria-valuenow", "400");
                     await Button("Collapse Navigation").ClickAsync();
                     await Button("Collapse Inspector").ClickAsync();
                     await Expect(navigation).ToBeHiddenAsync();
@@ -112,9 +113,9 @@ public sealed class WorkspacePreferencesBrowserTests
                     await Button("Expand Navigation").ClickAsync();
                     await Button("Expand Inspector").ClickAsync();
                     await Expect(Handle("Navigation")).ToHaveAttributeAsync("aria-valuenow", "288");
-                    await Expect(Handle("Inspector")).ToHaveAttributeAsync("aria-valuenow", "348");
+                    await Expect(Handle("Inspector")).ToHaveAttributeAsync("aria-valuenow", "400");
                     await Expect(page.Locator(".workspace-panel-navigation")).ToHaveCSSAsync("width", "288px");
-                    await Expect(page.Locator(".workspace-panel-inspector")).ToHaveCSSAsync("width", "348px");
+                    await Expect(page.Locator(".workspace-panel-inspector")).ToHaveCSSAsync("width", "400px");
                     await Expect(session).ToBeVisibleAsync();
                     await Expect(page.GetByRole(AriaRole.Region, new() { Name = "Session events" })).ToBeVisibleAsync();
                     await Button("Settings").ClickAsync();

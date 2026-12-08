@@ -18,7 +18,7 @@ public sealed class WorkspacePreferencesTests
             await index.InitializeAsync();
             Assert.Equal(new GeneralPreferences(), await index.ReadGeneralPreferencesAsync());
             Assert.Equal(new PanelPreferences(272), await index.ReadPanelPreferencesAsync(WorkspaceSide.Navigation));
-            Assert.Equal(new PanelPreferences(288), await index.ReadPanelPreferencesAsync(WorkspaceSide.Inspector));
+            Assert.Equal(new PanelPreferences(340, false), await index.ReadPanelPreferencesAsync(WorkspaceSide.Inspector));
 
             var general = new GeneralPreferences(WorkspaceTheme.System, true, SessionView.Statistics, ClockFormat.TwelveHour);
             var timeline = new TimelinePreferences(TimelineDensity.Compact, TimelineScale.LastMinute, false, true, false, ToolColor: "#123456");

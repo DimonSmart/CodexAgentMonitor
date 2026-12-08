@@ -56,6 +56,8 @@ public sealed class ToolCallBrowserTests
                 page.GotoAsync(client.BaseAddress!.ToString(), new() { WaitUntil = WaitUntilState.DOMContentLoaded }));
 
             var inspector = page.GetByRole(AriaRole.Complementary, new() { Name = "Inspector" });
+            await page.GetByRole(AriaRole.Region, new() { Name = "Agent Execution" }).GetByRole(AriaRole.Button, new() { NameRegex = new("^Select agent") }).First.ClickAsync();
+            await page.GetByRole(AriaRole.Button, new() { Name = "View Activity", Exact = true }).ClickAsync();
             var timeline = page.GetByRole(AriaRole.Region, new() { Name = "Execution timeline" });
             var activity = timeline.GetByRole(AriaRole.Button, new() { NameRegex = new("^Command.*completed") });
             await activity.ClickAsync();

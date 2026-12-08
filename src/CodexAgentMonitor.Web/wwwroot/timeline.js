@@ -32,7 +32,7 @@ export function connectTimeline(chart, scale, dotnet) {
     }
     function updateCurrentTime() {
         const from = Number(chart.dataset.from), to = Number(chart.dataset.to)
-        const x = (Date.now() - from) * 1000 / (to - from)
+        const x = ((chart.dataset.now ? Number(chart.dataset.now) : Date.now()) - from) * 1000 / (to - from)
         chart.querySelectorAll(".current-time").forEach(line => {
             line.style.display = x >= 0 && x <= 1000 ? "" : "none"
             line.setAttribute("x1", x)
@@ -40,7 +40,7 @@ export function connectTimeline(chart, scale, dotnet) {
         })
     }
     const observer = new MutationObserver(updateCurrentTime)
-    observer.observe(chart, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-from", "data-to"] })
+    observer.observe(chart, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-from", "data-to", "data-now"] })
     const clock = setInterval(updateCurrentTime, 1000)
     updateCurrentTime()
     chart.addEventListener("wheel", wheel, { passive: false })

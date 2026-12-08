@@ -40,7 +40,7 @@ public sealed class TimelinePreferencesBrowserTests
             var page = await browser.NewPageAsync();
             ILocator Button(string name) => page.GetByRole(AriaRole.Button, new() { Name = name, Exact = true });
             await page.RunAndWaitForWebSocketAsync(() => page.GotoAsync(client.BaseAddress!.ToString(), new() { WaitUntil = WaitUntilState.DOMContentLoaded }));
-            var timeline = page.GetByRole(AriaRole.Region, new() { Name = "Execution timeline" });
+            var timeline = page.GetByRole(AriaRole.Region, new() { Name = "Agent Execution" });
             var idle = timeline.GetByRole(AriaRole.Button, new() { Name = "Select agent Idle agent", Exact = true });
             var completed = timeline.GetByRole(AriaRole.Button, new() { Name = "Select agent Completed agent", Exact = true });
             await Expect(idle.Locator(".agent-details")).ToHaveTextAsync("Idle");
@@ -111,9 +111,8 @@ public sealed class TimelinePreferencesBrowserTests
                     await Expect(settings.GetByLabel("Tool and command execution")).ToHaveValueAsync("#123456");
                 }
                 await Button("Settings").ClickAsync();
-                var timeline = page.GetByRole(AriaRole.Region, new() { Name = "Execution timeline" });
-                await Expect(timeline).ToHaveCSSAsync("--row-height", "44px");
-                await Expect(timeline).ToHaveCSSAsync("--tool-color", "#123456");
+                var timeline = page.GetByRole(AriaRole.Region, new() { Name = "Agent Execution" });
+                await Expect(timeline).ToHaveCSSAsync("--row-height", "28px");
                 var chart = timeline.Locator(".timeline-scroll");
                 await Expect(chart).ToHaveAttributeAsync("data-from", new System.Text.RegularExpressions.Regex(@"^-?\d+$"));
                 var duration = await chart.EvaluateAsync<long>("el => Number(el.dataset.to) - Number(el.dataset.from)");
@@ -121,7 +120,7 @@ public sealed class TimelinePreferencesBrowserTests
                 await Button("Simulation").ClickAsync();
                 await Button("Start").ClickAsync();
                 await Expect(timeline).ToBeVisibleAsync();
-                await Expect(timeline).ToHaveCSSAsync("--row-height", "44px");
+                await Expect(timeline).ToHaveCSSAsync("--row-height", "28px");
                 await Button("Reset").ClickAsync();
                 await page.GotoAsync("about:blank");
             }
@@ -153,17 +152,18 @@ public sealed class TimelinePreferencesBrowserTests
             await settings.GetByLabel("Show interactions").CheckAsync();
             await Button("Save timeline settings").ClickAsync();
             await Button("Simulation").ClickAsync();
+            await page.GetByLabel("Scenario").SelectOptionAsync("ExecutionOverview");
             await page.GetByLabel("Speed").SelectOptionAsync("X5");
             await Button("Start").ClickAsync();
-            var timeline = page.GetByRole(AriaRole.Region, new() { Name = "Execution timeline" });
-            await Expect(timeline.Locator(".interaction-link").First).ToHaveCountAsync(1);
+            var timeline = page.GetByRole(AriaRole.Region, new() { Name = "Agent Execution" });
+            await Expect(timeline.Locator(".interaction-link").First).ToBeVisibleAsync();
             await Expect(page.GetByRole(AriaRole.Region, new() { Name = "Simulation controls" }).GetByRole(AriaRole.Status)).ToHaveTextAsync("Completed");
-            await Expect(timeline.GetByRole(AriaRole.Button, new() { NameRegex = new("^Select agent") })).ToHaveCountAsync(3);
+            await Expect(timeline.GetByRole(AriaRole.Button, new() { NameRegex = new("^Select agent") })).ToHaveCountAsync(5);
             await Button("Settings").ClickAsync();
             await settings.GetByLabel("Show completed agents").UncheckAsync();
             await Button("Save timeline settings").ClickAsync();
             await Button("Settings").ClickAsync();
-            await Expect(timeline.GetByRole(AriaRole.Button, new() { NameRegex = new("^Select agent") })).ToHaveCountAsync(3);
+            await Expect(timeline.GetByRole(AriaRole.Button, new() { NameRegex = new("^Select agent") })).ToHaveCountAsync(4);
             await page.GotoAsync("about:blank");
         }
         finally

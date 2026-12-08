@@ -1,0 +1,361 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject SimulationPlayback Playback
+
+<section class="timeline execution-timeline" aria-label="Agent Execution" style="@($"--row-height:{RowHeight}px;--execution-wait-color:{Preferences.WaitingColor}")">
+    <div class="timeline-controls">
+        <h3>Agent Execution</h3>
+        <label>Scope
+            <select aria-label="Execution scope" value="@(IsTurn ? "turn" : "session")" @onchange="OnScopeChanged">
+                <option value="turn" disabled="@(LatestTurn is null)">Current Turn</option>
+                <option value="session">Session</option>
+            </select>
+        </label>
+        <MudButton Variant="Variant.Text" OnClick="FitSession">Fit to Session</MudButton>
+        <MudButton Variant="Variant.Text" OnClick="FitTurn" Disabled="@(LatestTurn is null)">Fit to Turn</MudButton>
+        <MudButton Variant="Variant.Text" OnClick="FitAgent" Disabled="@(SelectedAgentId is null)">Fit to Agent</MudButton>
+        <MudButton Variant="Variant.Text" OnClick="FitExecution" Disabled="@(SelectedExecutionId is null)">Fit to Execution</MudButton>
+        <label>Time <select aria-label="Execution time format" @bind="timeFormat"><option value="absolute">Absolute</option><option value="relative">Relative</option></select></label>
+        <MudButton Variant="Variant.Text" OnClick="() => Zoom(.5)" aria-label="Zoom in">+</MudButton>
+        <MudButton Variant="Variant.Text" OnClick="() => Zoom(2)" aria-label="Zoom out">−</MudButton>
+        <MudButton Variant="@(follow ? Variant.Filled : Variant.Text)" OnClick="ToggleFollow">Follow Live</MudButton>
+        <label><input type="checkbox" @bind="showLinks" /> Links</label>
+    </div>
+    <div class="execution-summary quiet">
+        <span>@(IsTurn ? "Current Turn" : "Session") · @ScopedSpans.Count episodes · @ScopedSpans.Select(s => s.AgentId).Distinct().Count() executing agents</span>
+        @if (IsTurn && ScopedSpans.Any(s => s.RootTurnId is null))
+        {
+            <span>Dashed outline: uncertain turn attribution</span>
+        }
+        <span class="execution-legend">Blue: execution · Yellow: waiting · Red: failed · Dashed: uncertain</span>
+    </div>
+    <div class="timeline-axis">
+        <span>Agent</span>
+        <div class="ticks" @ref="scale">
+            @for (var index = 0; index <= 4; index++)
+            {
+                <time>@FormatTick(from + (to - from) * index / 4)</time>
+            }
+        </div>
+    </div>
+    <div class="timeline-scroll" @ref="chart" data-from="@from" data-to="@to" data-now="@(Origin == DataOrigin.Simulation ? Now : (long?)null)">
+        <Virtualize TItem="Row" Items="rows" ItemSize="@RowHeight" Context="row">
+            <ItemContent>
+                <div @key="row.Agent.Id" class="timeline-row execution-row @(SelectedAgentId == row.Agent.Id ? "selected" : "")">
+                    <div class="agent" style="@($"--depth:{row.Depth}")">
+                        @for (var level = 0; level < row.Depth; level++)
+                        {
+                            <span class="tree-line @(level == row.Depth - 1 ? "branch-line" : "")" style="@($"--level:{level}")" aria-hidden="true"></span>
+                        }
+                        @if (row.HasChildren)
+                        {
+                            <button class="branch" type="button" aria-expanded="@(!collapsed.Contains(row.Agent.Id))"
+                                    aria-label="Toggle agent branch" @onclick="() => Toggle(row.Agent.Id)">@(collapsed.Contains(row.Agent.Id) ? "▸" : "▾")</button>
+                        }
+                        else
+                        {
+                            <span class="branch-placeholder"></span>
+                        }
+                        <button class="agent-text" type="button" @onclick="() => AgentSelected.InvokeAsync(row.Agent.Id)"
+                                aria-label="@($"Select agent {Name(row.Agent)}")" title="@($"{Name(row.Agent)} · {row.Agent.Status} · {row.Agent.Model}")">
+                            <span class="agent-status @row.Agent.Status.ToString().ToLowerInvariant()"></span>
+                            <span class="agent-name">@Name(row.Agent)</span>
+                            <span class="agent-details" title="@row.Agent.Status">@row.Agent.Status</span>
+                        </button>
+                    </div>
+                    <div class="execution-track">
+                        <svg class="activity-track" viewBox="0 0 1000 32" preserveAspectRatio="none" aria-label="@($"Executions for {Name(row.Agent)}")">
+                            @foreach (var link in LinksForRow(row.Agent.Id))
+                            {
+                                <line class="interaction-link" x1="@Number(X(link.At))" x2="@Number(X(link.At))" y1="@link.Top" y2="@link.Bottom"><title>Parent execution</title></line>
+                            }
+                            <line class="current-time" x1="0" x2="0" y1="0" y2="32" aria-label="Current time" />
+                            @foreach (var span in row.Spans.Where(Visible))
+                            {
+                                var left = Left(span);
+                                var width = Width(span);
+                                <g @key="span.Id" class="execution-span" data-execution-id="@span.Id" role="button" tabindex="0"
+                                   aria-label="@Describe(span)" @onclick="() => ExecutionSelected.InvokeAsync(span)"
+                                   @onkeydown="e => SelectOnKey(e, span)" @ondblclick="() => Fit(span)"
+                                   @onmouseenter="() => hovered = span.Id" @onmouseleave="() => hovered = null">
+                                    <rect class="@SpanClass(span)" x="@Number(left)" y="6" width="@Number(width)" height="20" rx="3" />
+                                    @foreach (var phase in span.Phases.Where(p => p.StartedAt <= to && (p.EndedAt ?? span.ObservedEnd ?? p.StartedAt) >= from))
+                                    {
+                                        var phaseStart = Math.Max(left, X(phase.StartedAt));
+                                        var phaseEnd = Math.Min(left + width, X(phase.EndedAt ?? (span.IsActive && span.State == phase.State ? Now : phase.StartedAt)));
+                                        if (phaseEnd > phaseStart)
+                                        {
+                                            <rect class="execution-wait @(phase.State == AgentStatus.AwaitingApproval ? "approval" : "")" x="@Number(phaseStart)" y="6"
+                                                  width="@Number(phaseEnd - phaseStart)" height="20" rx="2" />
+                                        }
+                                    }
+                                    <title>@Describe(span)</title>
+                                </g>
+                            }
+                        </svg>
+                        @foreach (var span in row.Spans.Where(s => Visible(s) && Width(s) >= 160))
+                        {
+                            <span class="execution-label" style="@($"left:{Number(Left(span) / 10)}%;width:{Number(Width(span) / 10)}%")">
+                                @EventRedaction.Text(span.Label ?? "Execution") · @Duration(span)
+                            </span>
+                        }
+                    </div>
+                </div>
+            </ItemContent>
+            <Placeholder><div class="timeline-row"></div></Placeholder>
+        </Virtualize>
+        @if (rows.Length == 0)
+        {
+            <p class="empty">No execution evidence in this scope.</p>
+        }
+    </div>
+</section>
+
+@code {
+    [CascadingParameter] private WorkspaceClock Clock { get; set; } = null!;
+    [Parameter] public DataOrigin Origin { get; set; }
+    [Parameter, EditorRequired] public SessionSummary Session { get; set; } = new();
+    [Parameter, EditorRequired] public IReadOnlyList<AgentSummary> Agents { get; set; } = [];
+    [Parameter, EditorRequired] public IReadOnlyList<AgentExecutionSpan> Executions { get; set; } = [];
+    [Parameter] public TimelinePreferences Preferences { get; set; } = new();
+    [Parameter] public string? SelectedAgentId { get; set; }
+    [Parameter] public string? SelectedExecutionId { get; set; }
+    [Parameter] public EventCallback<string> AgentSelected { get; set; }
+    [Parameter] public EventCallback<AgentExecutionSpan> ExecutionSelected { get; set; }
+
+    private sealed record Row(AgentSummary Agent, int Depth, bool HasChildren, IReadOnlyList<AgentExecutionSpan> Spans);
+    private sealed record Link(long At, int Top, int Bottom);
+    private Row[] rows = [];
+    private readonly HashSet<string> collapsed = new();
+    private readonly Dictionary<string, int> order = new();
+    private IReadOnlyList<AgentExecutionSpan>? previousExecutions;
+    private IReadOnlyList<AgentSummary>? previousAgents;
+    private string scope = "turn";
+    private string timeFormat = "absolute";
+    private bool initialized;
+    private bool follow;
+    private bool autoRange = true;
+    private bool showLinks;
+    private string? hovered;
+    private long from, to = 1000;
+    private ElementReference chart, scale;
+    private IJSObjectReference? module;
+    private DotNetObjectReference<AgentExecutionTimeline>? reference;
+    private bool disposed;
+    private int RowHeight => Preferences.Density switch { TimelineDensity.Compact => 28, TimelineDensity.Comfortable => 40, _ => 32 };
+    private TimelinePreferences? previousPreferences;
+
+    private long Now => Origin == DataOrigin.Simulation
+        ? Playback.CurrentTime(Session.Id) ?? Session.LastObservedAt ?? 0
+        : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    private AgentExecutionSpan? LatestTurn { get; set; }
+    private Dictionary<string, AgentExecutionSpan> spansById = new(StringComparer.Ordinal);
+    private Dictionary<string, int> rowIndices = new(StringComparer.Ordinal);
+    private bool IsTurn => scope == "turn" && LatestTurn is not null;
+    private IReadOnlyList<AgentExecutionSpan> ScopedSpans { get; set; } = [];
+
+    protected override void OnParametersSet()
+    {
+        if (!initialized)
+        {
+            follow = Preferences.FollowLive;
+            showLinks = Preferences.ShowInteractions;
+        }
+        if (!ReferenceEquals(previousExecutions, Executions) || !ReferenceEquals(previousAgents, Agents) || previousPreferences != Preferences)
+        {
+            previousExecutions = Executions;
+            previousAgents = Agents;
+            previousPreferences = Preferences;
+            BuildRows();
+        }
+        var range = ScopeRange();
+        if (!initialized)
+        {
+            (from, to) = range;
+            if (Preferences.DefaultScale != TimelineScale.FitSession)
+            {
+                from = to - (Preferences.DefaultScale == TimelineScale.LastMinute ? 60_000 : 300_000);
+                autoRange = false;
+            }
+        }
+        else if (follow && autoRange)
+            (from, to) = range;
+        else if (follow && range.To > to)
+        {
+            from += range.To - to;
+            to = range.To;
+        }
+        initialized = true;
+    }
+
+    private void BuildRows()
+    {
+        var roots = Agents.Where(a => a.ParentId is null).Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
+        LatestTurn = Executions.Where(s => s.TurnId is not null && roots.Contains(s.AgentId))
+            .OrderByDescending(s => s.StartedAt ?? s.EndedAt).ThenByDescending(s => s.Id).FirstOrDefault();
+        var turn = LatestTurn;
+        ScopedSpans = IsTurn && turn is not null
+            ? Executions.Where(s => s.RootTurnId == turn.TurnId ||
+                s.RootTurnId is null && (turn.StartedAt ?? turn.EndedAt) is { } start &&
+                s.Intersects(start, End(turn))).ToArray()
+            : Executions;
+        var grouped = ScopedSpans.ToLookup(s => s.AgentId);
+        var ids = Agents.Select(a => a.Id).ToHashSet();
+        foreach (var a in Agents)
+            if (!order.ContainsKey(a.Id)) order[a.Id] = order.Count;
+        var children = Agents.Where(a => a.ParentId is not null).ToLookup(a => a.ParentId!);
+        var result = new List<Row>();
+        var visited = new HashSet<string>();
+        var stack = new Stack<(AgentSummary Agent, int Depth)>();
+        foreach (var root in Agents.Where(a => a.ParentId is null || !ids.Contains(a.ParentId)).OrderByDescending(a => order[a.Id]))
+            stack.Push((root, 0));
+        while (stack.TryPop(out var entry))
+        {
+            if (!visited.Add(entry.Agent.Id)) continue;
+            var descendants = children[entry.Agent.Id].OrderBy(a => order[a.Id]).ToArray();
+            if (Preferences.ShowCompletedAgents || entry.Agent.Id == SelectedAgentId ||
+                entry.Agent.Status is not (AgentStatus.Completed or AgentStatus.Closed or AgentStatus.Cancelled or AgentStatus.Failed))
+                result.Add(new(entry.Agent, entry.Depth, descendants.Length > 0, grouped[entry.Agent.Id].ToArray()));
+            if (!collapsed.Contains(entry.Agent.Id))
+                foreach (var child in descendants.Reverse()) stack.Push((child, entry.Depth + 1));
+        }
+        rows = result.ToArray();
+        spansById = ScopedSpans.ToDictionary(s => s.Id, StringComparer.Ordinal);
+        rowIndices = rows.Select((r, i) => (r.Agent.Id, Index: i)).ToDictionary(x => x.Id, x => x.Index, StringComparer.Ordinal);
+    }
+
+    private long End(AgentExecutionSpan span) => span.IsActive
+        ? Math.Max(span.ObservedEnd ?? Now, Now) : span.ObservedEnd ?? 0;
+    private (long From, long To) Range(IEnumerable<AgentExecutionSpan> spans)
+    {
+        var values = spans.Where(s => s.StartedAt.HasValue || s.EndedAt.HasValue).ToArray();
+        if (values.Length == 0)
+        {
+            var start = Session.StartedAt ?? Session.LastObservedAt ?? 0;
+            return (start, Math.Max(start + 1000, Session.LastObservedAt ?? start));
+        }
+        var first = Math.Min(values.Min(s => (s.StartedAt ?? s.EndedAt)!.Value), 253402300799999 - 1000);
+        var last = values.Max(End);
+        return (first, Math.Min(253402300799999, Math.Max(first + 1000, last + 250)));
+    }
+    private (long From, long To) ScopeRange() => IsTurn && LatestTurn is { } turn
+        ? Range(ScopedSpans.Where(s => s.RootTurnId == turn.TurnId)) : Range(Executions);
+    private void OnScopeChanged(ChangeEventArgs args)
+    {
+        scope = args.Value?.ToString() == "turn" ? "turn" : "session";
+        ChangeScope();
+    }
+    private void ChangeScope()
+    {
+        BuildRows();
+        (from, to) = ScopeRange();
+        autoRange = true;
+    }
+    private void FitSession() { scope = "session"; ChangeScope(); }
+    private void FitTurn() { scope = "turn"; ChangeScope(); }
+    private void FitAgent()
+    {
+        if (SelectedAgentId is not { } id) return;
+        var selected = ScopedSpans.Where(s => s.AgentId == id).ToArray();
+        if (selected.Length > 0) SetRange(Range(selected));
+    }
+    private void FitExecution()
+    {
+        if (Executions.FirstOrDefault(s => s.Id == SelectedExecutionId) is { } span) Fit(span);
+    }
+    private void Fit(AgentExecutionSpan span) => SetRange(Range([span]));
+    private void SetRange((long From, long To) range)
+    {
+        (from, to) = range;
+        follow = false;
+        autoRange = false;
+    }
+    private void Zoom(double factor)
+    {
+        var center = from + (to - from) / 2;
+        var half = Math.Max(125, (long)((to - from) * factor / 2));
+        SetRange((center - half, center + half));
+    }
+    private void ToggleFollow()
+    {
+        if (follow) { follow = false; return; }
+        follow = true;
+        autoRange = true;
+        (from, to) = ScopeRange();
+    }
+    [JSInvokable]
+    public Task ShowClientRange(double first, double last) => InvokeAsync(() =>
+    {
+        const long min = -62135596800000, max = 253402300799999;
+        var start = Math.Clamp((long)first, min, max - 250);
+        SetRange((start, Math.Clamp((long)last, start + 250, max)));
+        StateHasChanged();
+    });
+    private void Toggle(string id)
+    {
+        if (!collapsed.Add(id)) collapsed.Remove(id);
+        BuildRows();
+    }
+    private bool Visible(AgentExecutionSpan span) => (span.StartedAt ?? span.EndedAt) is { } start && start <= to && End(span) >= from;
+    private double X(long value) => Math.Clamp((value - from) * 1000d / Math.Max(1, to - from), 0, 1000);
+    private double Left(AgentExecutionSpan span) => Math.Min(998, X((span.StartedAt ?? span.EndedAt)!.Value));
+    private double Width(AgentExecutionSpan span) => Math.Max(2, X(End(span)) - Left(span));
+    private string SpanClass(AgentExecutionSpan span) =>
+        $"execution-bar {span.State.ToString().ToLowerInvariant()} {(span.StartConfidence != Confidence.Exact || span.EndConfidence != Confidence.Exact ? "uncertain" : "")} {(IsTurn && span.RootTurnId is null ? "turn-uncertain" : "")} {(span.IsOpen ? "open" : "")} {(span.Id == SelectedExecutionId ? "selected" : "")}";
+    private static string Number(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+    private static string Name(AgentSummary agent) => agent.Name ?? agent.Role ?? agent.Path ?? (agent.ParentId is null ? "Main agent" : agent.Id);
+    private string Duration(AgentExecutionSpan span) => StatisticsText.Duration(span.StartedAt is { } start && (span.EndedAt.HasValue || span.IsActive) ? End(span) - start : null,
+        span.StartConfidence != Confidence.Exact || span.EndConfidence != Confidence.Exact);
+    private string Describe(AgentExecutionSpan span) => $"{EventRedaction.Text(span.Label ?? "Execution")} · {span.AgentId} · {Clock.Format(span.StartedAt)} – {Clock.Format(span.EndedAt)} · {Duration(span)} · {span.State} · {span.Outcome} · boundaries {span.StartConfidence}/{span.EndConfidence}" +
+        (IsTurn && span.RootTurnId is null ? " · Turn attribution unknown" : "");
+    private Task SelectOnKey(KeyboardEventArgs e, AgentExecutionSpan span) =>
+        e.Key is "Enter" or " " ? ExecutionSelected.InvokeAsync(span) : Task.CompletedTask;
+    private string FormatTick(long value)
+    {
+        if (timeFormat == "absolute") return Clock.Format(value, date: false);
+        var elapsed = value - ScopeRange().From;
+        return (elapsed < 0 ? "−" : "+") + TimeSpan.FromMilliseconds(Math.Abs(elapsed)).ToString(@"d\.hh\:mm\:ss\.fff", CultureInfo.InvariantCulture);
+    }
+
+    private IEnumerable<Link> LinksForRow(string agentId)
+    {
+        if (!showLinks && hovered is null && SelectedAgentId is null) yield break;
+        if (!rowIndices.TryGetValue(agentId, out var index)) yield break;
+        foreach (var span in ScopedSpans.Where(s => s.ParentExecutionId is not null && s.StartedAt.HasValue))
+        {
+            var parent = spansById.GetValueOrDefault(span.ParentExecutionId!);
+            if (parent is null || !showLinks && hovered != span.Id && hovered != parent.Id &&
+                SelectedExecutionId != span.Id && SelectedExecutionId != parent.Id &&
+                SelectedAgentId != span.AgentId && SelectedAgentId != parent.AgentId) continue;
+            var at = span.StartedAt!.Value;
+            if (at < from || at > to) continue;
+            if (!rowIndices.TryGetValue(parent.AgentId, out var a) || !rowIndices.TryGetValue(span.AgentId, out var b) ||
+                a == b || index < Math.Min(a, b) || index > Math.Max(a, b)) continue;
+            yield return new(at, index == Math.Min(a, b) ? 16 : 0, index == Math.Max(a, b) ? 16 : 32);
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        module = await JS.InvokeAsync<IJSObjectReference>("import", "./timeline.js");
+        if (disposed) { await module.DisposeAsync(); return; }
+        reference = DotNetObjectReference.Create(this);
+        await module.InvokeVoidAsync("connectTimeline", chart, scale, reference);
+    }
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        try
+        {
+            if (module is not null)
+            {
+                await module.InvokeVoidAsync("disconnectTimeline", chart);
+                await module.DisposeAsync();
+            }
+        }
+        catch (JSDisconnectedException) { }
+        reference?.Dispose();
+    }
+}

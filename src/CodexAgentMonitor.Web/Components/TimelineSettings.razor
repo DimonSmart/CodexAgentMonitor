@@ -1,5 +1,6 @@
 <section class="general-settings" aria-labelledby="timeline-settings-heading">
     <h2 id="timeline-settings-heading">Timeline settings</h2>
+    <p class="quiet">Agent Execution uses a compact fixed state palette. Operation colors apply to Agent Activity; waiting color applies to both.</p>
     <div class="general-fields">
         <label>Row density <select @bind="density" disabled="@Disabled"><option value="@TimelineDensity.Compact">Compact</option><option value="@TimelineDensity.Normal">Normal</option><option value="@TimelineDensity.Comfortable">Comfortable</option></select></label>
         <label>Default scale <select @bind="scale" disabled="@Disabled"><option value="@TimelineScale.FitSession">Fit to session</option><option value="@TimelineScale.LastMinute">Last minute</option><option value="@TimelineScale.LastFiveMinutes">Last five minutes</option></select></label>

@@ -40,7 +40,7 @@ public sealed partial class LocalTelemetryIndex
 
     public async Task<PanelPreferences> ReadPanelPreferencesAsync(WorkspaceSide side, CancellationToken token = default) =>
         await ReadPreferenceAsync<PanelPreferences>(PanelKey(side), token) ??
-        new(side == WorkspaceSide.Navigation ? 272 : 288);
+        new(side == WorkspaceSide.Navigation ? 272 : 340, Expanded: side == WorkspaceSide.Navigation);
 
     public Task SavePanelPreferencesAsync(WorkspaceSide side, PanelPreferences preferences,
         CancellationToken token = default) =>
@@ -52,7 +52,7 @@ public sealed partial class LocalTelemetryIndex
     private static string PanelKey(WorkspaceSide side) => side switch
     {
         WorkspaceSide.Navigation => "workspace.navigation",
-        WorkspaceSide.Inspector => "workspace.inspector",
+        WorkspaceSide.Inspector => "workspace.inspector.v2",
         _ => throw new ArgumentOutOfRangeException(nameof(side), side, null)
     };
 

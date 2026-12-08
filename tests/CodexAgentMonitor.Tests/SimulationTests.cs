@@ -33,6 +33,7 @@ public sealed class SimulationTests : IAsyncLifetime
     [InlineData(SimulationScenarioKind.MultipleProjects, 3, 3)]
     [InlineData(SimulationScenarioKind.LargeSession, 1, 201)]
     [InlineData(SimulationScenarioKind.IncompleteTelemetry, 1, 2)]
+    [InlineData(SimulationScenarioKind.ExecutionOverview, 1, 5)]
     public async Task ScenarioProjectsExpectedExecution(SimulationScenarioKind kind, int sessionCount, int agentCount)
     {
         var updates = new List<IndexUpdate>();
@@ -49,8 +50,29 @@ public sealed class SimulationTests : IAsyncLifetime
         var operations = await index.ListActivitiesAsync(DataOrigin.Simulation, agents.Select(agent => agent.Id).ToArray(),
             long.MinValue, long.MaxValue);
         Activity Operation(string id) => Assert.Single(operations, op => op.Id == $"operation:{id}");
+        var executions = await index.ListExecutionsAsync(DataOrigin.Simulation, scenario.PrimarySessionId, agents);
+        var header = await index.ReadSessionHeaderStatisticsAsync(DataOrigin.Simulation, scenario.PrimarySessionId, agents);
+        var statistics = (await index.ReadSessionStatisticsAsync(DataOrigin.Simulation, scenario.PrimarySessionId)).Calculate();
+        Assert.Equal(statistics.Agents, header.Agents);
+        Assert.Equal(statistics.ToolCalls, header.ToolCalls);
+        Assert.Equal(statistics.Errors, header.Errors);
+        Assert.Equal(statistics.Tokens.Total, header.TotalTokens);
         switch (kind)
         {
+            case SimulationScenarioKind.ExecutionOverview:
+                var overviewReviewer = Assert.Single(agents, a => a.Name == "Reviewer");
+                var reviewerSpans = executions.Where(s => s.AgentId == overviewReviewer.Id).ToArray();
+                Assert.Equal(2, reviewerSpans.Length);
+                Assert.Equal("turn-1", reviewerSpans[0].RootTurnId);
+                Assert.Equal("turn-2", reviewerSpans[1].RootTurnId);
+                Assert.Equal("Review the implementation", reviewerSpans[0].Label);
+                Assert.Equal("Recheck the patch", reviewerSpans[1].Label);
+                Assert.Contains(executions, s => s.Outcome == ExecutionOutcome.Failed);
+                Assert.Contains(executions, s => s.Phases.Count > 0);
+                Assert.Contains(executions, s => s.IsOpen && s.StartConfidence == Confidence.Estimated);
+                var overviewBuilder = Assert.Single(agents, a => a.Name == "Builder");
+                Assert.Equal(ExecutionOutcome.Completed, Assert.Single(executions, s => s.AgentId == overviewBuilder.Id).Outcome);
+                break;
             case SimulationScenarioKind.SingleAgent:
                 Assert.Null(Assert.Single(agents).ParentId);
                 Assert.Equal(Confidence.Exact, Operation("edit").Confidence);

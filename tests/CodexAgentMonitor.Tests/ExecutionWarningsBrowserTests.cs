@@ -39,6 +39,7 @@ public sealed class ExecutionWarningsBrowserTests
             await controls.GetByLabel("Scenario").SelectOptionAsync("LongWait");
             await controls.GetByLabel("Speed").SelectOptionAsync("X50");
             await Button("Start").ClickAsync();
+            await Button("Show telemetry warnings").ClickAsync();
             var warnings = page.GetByRole(AriaRole.Region, new() { Name = "Telemetry warnings" });
             await warnings.Locator("summary").ClickAsync();
             await Expect(warnings.GetByText("Long subagent wait", new() { Exact = false })).ToBeVisibleAsync();

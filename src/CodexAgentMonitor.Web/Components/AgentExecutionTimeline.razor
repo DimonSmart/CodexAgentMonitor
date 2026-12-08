@@ -149,9 +149,9 @@
         ? Playback.CurrentTime(Session.Id) ?? Session.LastObservedAt ?? 0
         : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-    private AgentExecutionSpan? LatestTurn => Executions.Where(s => s.TurnId is not null &&
-        Agents.Any(a => a.Id == s.AgentId && a.ParentId is null))
-        .OrderByDescending(s => s.StartedAt ?? s.EndedAt).ThenByDescending(s => s.Id).FirstOrDefault();
+    private AgentExecutionSpan? LatestTurn { get; set; }
+    private Dictionary<string, AgentExecutionSpan> spansById = new(StringComparer.Ordinal);
+    private Dictionary<string, int> rowIndices = new(StringComparer.Ordinal);
     private bool IsTurn => scope == "turn" && LatestTurn is not null;
     private IReadOnlyList<AgentExecutionSpan> ScopedSpans { get; set; } = [];
 
@@ -191,6 +191,9 @@
 
     private void BuildRows()
     {
+        var roots = Agents.Where(a => a.ParentId is null).Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
+        LatestTurn = Executions.Where(s => s.TurnId is not null && roots.Contains(s.AgentId))
+            .OrderByDescending(s => s.StartedAt ?? s.EndedAt).ThenByDescending(s => s.Id).FirstOrDefault();
         var turn = LatestTurn;
         ScopedSpans = IsTurn && turn is not null
             ? Executions.Where(s => s.RootTurnId == turn.TurnId ||
@@ -218,9 +221,11 @@
                 foreach (var child in descendants.Reverse()) stack.Push((child, entry.Depth + 1));
         }
         rows = result.ToArray();
+        spansById = ScopedSpans.ToDictionary(s => s.Id, StringComparer.Ordinal);
+        rowIndices = rows.Select((r, i) => (r.Agent.Id, Index: i)).ToDictionary(x => x.Id, x => x.Index, StringComparer.Ordinal);
     }
 
-    private long End(AgentExecutionSpan span) => span.IsActive && Session.IsActive
+    private long End(AgentExecutionSpan span) => span.IsActive
         ? Math.Max(span.ObservedEnd ?? Now, Now) : span.ObservedEnd ?? 0;
     private (long From, long To) Range(IEnumerable<AgentExecutionSpan> spans)
     {
@@ -316,18 +321,17 @@
     private IEnumerable<Link> LinksForRow(string agentId)
     {
         if (!showLinks && hovered is null && SelectedAgentId is null) yield break;
-        var index = Array.FindIndex(rows, r => r.Agent.Id == agentId);
+        if (!rowIndices.TryGetValue(agentId, out var index)) yield break;
         foreach (var span in ScopedSpans.Where(s => s.ParentExecutionId is not null && s.StartedAt.HasValue))
         {
-            var parent = ScopedSpans.FirstOrDefault(s => s.Id == span.ParentExecutionId);
+            var parent = spansById.GetValueOrDefault(span.ParentExecutionId!);
             if (parent is null || !showLinks && hovered != span.Id && hovered != parent.Id &&
                 SelectedExecutionId != span.Id && SelectedExecutionId != parent.Id &&
                 SelectedAgentId != span.AgentId && SelectedAgentId != parent.AgentId) continue;
             var at = span.StartedAt!.Value;
             if (at < from || at > to) continue;
-            var a = Array.FindIndex(rows, r => r.Agent.Id == parent.AgentId);
-            var b = Array.FindIndex(rows, r => r.Agent.Id == span.AgentId);
-            if (a < 0 || b < 0 || a == b || index < Math.Min(a, b) || index > Math.Max(a, b)) continue;
+            if (!rowIndices.TryGetValue(parent.AgentId, out var a) || !rowIndices.TryGetValue(span.AgentId, out var b) ||
+                a == b || index < Math.Min(a, b) || index > Math.Max(a, b)) continue;
             yield return new(at, index == Math.Min(a, b) ? 16 : 0, index == Math.Max(a, b) ? 16 : 32);
         }
     }

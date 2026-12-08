@@ -101,9 +101,9 @@
         </dl>
         <section aria-label="Agent executions">
             <h3>Executions</h3>
-            @foreach (var execution in Executions.Where(s => s.AgentId == agent.Id))
+            @foreach (var episode in Executions.Where(s => s.AgentId == agent.Id))
             {
-                <div><button type="button" @onclick="() => ExecutionSelected.InvokeAsync(execution)">@Time(execution.StartedAt) · @Value(execution.Label is { } label ? EventRedaction.Text(label) : null) · @execution.Outcome</button></div>
+                <div><button type="button" @onclick="() => ExecutionSelected.InvokeAsync(episode)">@Time(episode.StartedAt) · @Value(episode.Label is { } episodeLabel ? EventRedaction.Text(episodeLabel) : null) · @episode.Outcome</button></div>
             }
         </section>
         @if (agentStatistics is { } statistics)

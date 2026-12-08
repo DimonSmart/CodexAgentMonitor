@@ -30,7 +30,7 @@
             <dt>Child executions</dt><dd>@Executions.Count(s => s.ParentExecutionId == execution.Id)</dd>
             <dt>Episode tokens / tools</dt><dd>N/A (not reliably attributed)</dd>
         </dl>
-        <MudButton Variant="Variant.Outlined" OnClick="ViewActivity">Inspect Execution</MudButton>
+        <MudButton Variant="Variant.Outlined" OnClick="() => ViewActivity.InvokeAsync()">Inspect Execution</MudButton>
         @foreach (var child in Executions.Where(s => s.ParentExecutionId == execution.Id))
         {
             <button type="button" @onclick="() => ExecutionSelected.InvokeAsync(child)">@Value(EventRedaction.Text(child.Label ?? child.AgentId))</button>
@@ -60,7 +60,7 @@
     else if (Agents.FirstOrDefault(agent => agent.Id == SelectedAgentId) is { } agent)
     {
         <h3>Agent</h3>
-        <MudButton Variant="Variant.Outlined" OnClick="ViewActivity">View Activity</MudButton>
+        <MudButton Variant="Variant.Outlined" OnClick="() => ViewActivity.InvokeAsync()">View Activity</MudButton>
         <div role="tablist" aria-label="Agent details">
             @foreach (var tab in Enum.GetValues<AgentTab>())
             {

@@ -28,12 +28,14 @@ public sealed class CommunicationBrowserTests
             var page = await browser.NewPageAsync();
             await page.RunAndWaitForWebSocketAsync(() =>
                 page.GotoAsync(client.BaseAddress!.ToString(), new() { WaitUntil = WaitUntilState.DOMContentLoaded }));
+            var overview = page.GetByRole(AriaRole.Region, new() { Name = "Agent Execution" });
             var timeline = page.GetByRole(AriaRole.Region, new() { Name = "Execution timeline" });
             var inspector = page.GetByRole(AriaRole.Complementary, new() { Name = "Inspector" });
             var communication = inspector.GetByRole(AriaRole.Region, new() { Name = "Communication" });
+            await page.GetByRole(AriaRole.Button, new() { Name = "Expand Inspector" }).ClickAsync();
             await Expect(communication).ToContainTextAsync("No recorded agent interactions.");
 
-            await timeline.GetByRole(AriaRole.Button, new() { NameRegex = new("^Select agent") }).ClickAsync();
+            await overview.GetByRole(AriaRole.Button, new() { NameRegex = new("^Select agent") }).ClickAsync();
             await inspector.GetByRole(AriaRole.Tab, new() { Name = "Communication" }).ClickAsync();
             await File.AppendAllTextAsync(source, """
                 {"timestamp":"2026-12-01T10:01:00Z","type":"response_item","payload":{"type":"function_call","namespace":"collaboration","name":"followup_task","call_id":"request","arguments":"{\"target\":\"/root/worker\",\"message\":\"Review the build; password=secretExample\"}"}}

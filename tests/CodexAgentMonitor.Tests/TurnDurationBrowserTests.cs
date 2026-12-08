@@ -38,7 +38,7 @@ public sealed class TurnDurationBrowserTests
             await controls.GetByLabel("Speed").SelectOptionAsync("X50");
             await controls.GetByRole(AriaRole.Button, new() { Name = "Resume", Exact = true }).ClickAsync();
             await Expect(controls.GetByRole(AriaRole.Status)).ToHaveTextAsync("Completed");
-            await Expect(duration).ToHaveTextAsync("Duration 33 s");
+            await Expect(duration).ToHaveTextAsync("Current turn: Duration 33 s");
         }
         finally
         {

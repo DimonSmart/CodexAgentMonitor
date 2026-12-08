@@ -36,7 +36,7 @@ public sealed class AgentFilesBrowserTests
             var page = await browser.NewPageAsync();
             await page.RunAndWaitForWebSocketAsync(() =>
                 page.GotoAsync(client.BaseAddress!.ToString(), new() { WaitUntil = WaitUntilState.DOMContentLoaded }));
-            var timeline = page.GetByRole(AriaRole.Region, new() { Name = "Execution timeline" });
+            var timeline = page.GetByRole(AriaRole.Region, new() { Name = "Agent Execution" });
             await timeline.GetByRole(AriaRole.Button, new() { NameRegex = new("^Select agent") }).ClickAsync();
             var inspector = page.GetByRole(AriaRole.Complementary, new() { Name = "Inspector" });
             await inspector.GetByRole(AriaRole.Tab, new() { Name = "Files" }).ClickAsync();

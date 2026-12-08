@@ -5,13 +5,11 @@ namespace CodexAgentMonitor.Tests;
 
 public sealed class TimelineMarkersBrowserTests
 {
-    [Theory]
-    [InlineData("ParallelAgents")]
-    [InlineData("NestedAgents")]
+    [Fact]
     [Trait("Category", "Browser")]
-    public async Task ObservedMarkersAndTreeOpenDetails(string scenario)
+    public async Task OverviewContainsOnlyExecutionSpansAndDrillsIntoOperations()
     {
-        var directory = Directory.CreateTempSubdirectory("timeline-markers-");
+        var directory = Directory.CreateTempSubdirectory("execution-overview-");
         try
         {
             var logs = Directory.CreateDirectory(Path.Combine(directory.FullName, "sessions")).FullName;
@@ -24,25 +22,48 @@ public sealed class TimelineMarkersBrowserTests
             await page.RunAndWaitForWebSocketAsync(() => page.GotoAsync(client.BaseAddress!.ToString(), new() { WaitUntil = WaitUntilState.DOMContentLoaded }));
             await page.GetByRole(AriaRole.Button, new() { Name = "Simulation", Exact = true }).ClickAsync();
             var controls = page.GetByRole(AriaRole.Region, new() { Name = "Simulation controls" });
-            await controls.GetByLabel("Scenario").SelectOptionAsync(scenario);
+            await controls.GetByLabel("Scenario").SelectOptionAsync("ExecutionOverview");
             await controls.GetByLabel("Speed").SelectOptionAsync("X50");
             await controls.GetByRole(AriaRole.Button, new() { Name = "Start", Exact = true }).ClickAsync();
             await Expect(controls.GetByRole(AriaRole.Status)).ToHaveTextAsync("Completed");
-            var timeline = page.GetByRole(AriaRole.Region, new() { Name = "Execution timeline" });
+            var timeline = page.GetByRole(AriaRole.Region, new() { Name = "Agent Execution" });
             var inspector = page.GetByRole(AriaRole.Complementary, new() { Name = "Inspector" });
-            await Expect(timeline.Locator(".tree-line").First).ToBeVisibleAsync();
-            var completion = timeline.GetByRole(AriaRole.Button, new() { NameRegex = new("^Task completed") }).First;
-            await Expect(completion).ToBeVisibleAsync();
-            await completion.FocusAsync();
+            await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Expand Inspector" })).ToBeVisibleAsync();
+            await Expect(timeline.GetByLabel("Execution scope")).ToHaveValueAsync("turn");
+            await timeline.GetByLabel("Execution scope").SelectOptionAsync("session");
+            await Expect(timeline.Locator(".execution-row")).ToHaveCountAsync(5);
+            var reviewer = timeline.Locator(".execution-row").Filter(new() { Has = timeline.GetByRole(AriaRole.Button, new() { Name = "Select agent Reviewer", Exact = true }) });
+            await Expect(reviewer.Locator(".execution-span")).ToHaveCountAsync(2);
+            await Expect(timeline.Locator(".timeline-marker, .lane-pages, rect.activity")).ToHaveCountAsync(0);
+            await Expect(timeline.Locator(".execution-wait")).ToHaveCountAsync(1);
+            await Expect(timeline.Locator(".execution-bar.failed")).ToHaveCountAsync(1);
+            var builder = timeline.Locator(".execution-row").Filter(new() { Has = timeline.GetByRole(AriaRole.Button, new() { Name = "Select agent Builder", Exact = true }) });
+            await Expect(builder.Locator(".execution-bar.failed")).ToHaveCountAsync(0);
+            var branch = builder.GetByRole(AriaRole.Button, new() { Name = "Toggle agent branch" });
+            await branch.ClickAsync();
+            await Expect(timeline.GetByRole(AriaRole.Button, new() { Name = "Select agent Verifier" })).ToHaveCountAsync(0);
+            await branch.ClickAsync();
+            await Expect(timeline.GetByRole(AriaRole.Button, new() { Name = "Select agent Verifier" })).ToBeVisibleAsync();
+            var span = reviewer.Locator(".execution-span").First;
+            await span.FocusAsync();
             await page.Keyboard.PressAsync("Enter");
-            await Expect(inspector.GetByRole(AriaRole.Heading, new() { Name = "Event" })).ToBeVisibleAsync();
-            await Expect(inspector.GetByText("TurnCompleted", new() { Exact = true })).ToBeVisibleAsync();
-            var interval = timeline.Locator("rect.activity").First;
-            await Expect(interval).ToHaveAttributeAsync("aria-label", new System.Text.RegularExpressions.Regex("Agent: .*Nested operations: N/A"));
-            if (scenario == "ParallelAgents")
-                await Expect(timeline.GetByRole(AriaRole.Button, new() { NameRegex = new("^Task assignment") })).ToHaveCountAsync(1);
-            else
-                await Expect(timeline.Locator(".timeline-row").Filter(new() { HasText = "Verifier" }).Locator(".tree-line")).ToHaveCountAsync(3);
+            await Expect(inspector.GetByRole(AriaRole.Heading, new() { Name = "Execution" })).ToBeVisibleAsync();
+            await Expect(inspector.GetByText("Review the implementation", new() { Exact = true })).ToBeVisibleAsync();
+            await timeline.GetByRole(AriaRole.Button, new() { Name = "Zoom in" }).ClickAsync();
+            var chart = timeline.Locator(".timeline-scroll");
+            var from = await chart.GetAttributeAsync("data-from");
+            var to = await chart.GetAttributeAsync("data-to");
+            await inspector.GetByRole(AriaRole.Button, new() { Name = "Inspect Execution" }).ClickAsync();
+            var activity = page.GetByRole(AriaRole.Region, new() { Name = "Execution timeline" });
+            await Expect(activity).ToBeVisibleAsync();
+            await Expect(timeline).ToBeHiddenAsync();
+            await activity.Locator("rect.activity").First.ClickAsync();
+            await Expect(inspector.GetByRole(AriaRole.Heading, new() { Name = "Activity" })).ToBeVisibleAsync();
+            await page.GetByRole(AriaRole.Button, new() { Name = "Back to Agent Execution" }).ClickAsync();
+            await Expect(timeline).ToBeVisibleAsync();
+            Assert.Equal(from, await chart.GetAttributeAsync("data-from"));
+            Assert.Equal(to, await chart.GetAttributeAsync("data-to"));
+            await Expect(inspector.GetByRole(AriaRole.Heading, new() { Name = "Execution" })).ToBeVisibleAsync();
             await page.GotoAsync("about:blank");
         }
         finally

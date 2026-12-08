@@ -36,6 +36,12 @@ public sealed class TelemetryPipelineTests : IDisposable
         Assert.Equal(0, command.ExitCode);
         Assert.True(command.EndedAt > wait.StartedAt);
         Assert.DoesNotContain(activities, activity => activity.Id.Contains("inherited", StringComparison.Ordinal));
+        var executionProjection = await index.ListExecutionsAsync(DataOrigin.Codex, "desktop-root", agents);
+        Assert.Contains(executionProjection, span => span.AgentId == "desktop-root" && span.Phases.Count > 0);
+        Assert.Contains(executionProjection, span => span.AgentId == "desktop-worker" && span.TurnId == "worker-turn");
+        Assert.DoesNotContain(executionProjection, span => span.TurnId?.Contains("inherited", StringComparison.Ordinal) == true);
+        var rebuiltProjection = await index.ListExecutionsAsync(DataOrigin.Codex, "desktop-root", agents);
+        Assert.Equal(executionProjection.Select(span => span.Id), rebuiltProjection.Select(span => span.Id));
 
         var cli = await index.ListActivitiesAsync(DataOrigin.Codex, ["cli-example"], long.MinValue, long.MaxValue);
         var cliCall = Assert.Single(cli, activity => activity.Id == "operation:call_cli_a");

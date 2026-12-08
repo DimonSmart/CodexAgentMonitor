@@ -172,7 +172,7 @@ public static class AgentExecutionReconstruction
                 var isLast = i == ordered.Length - 1;
                 // Current agent status only describes the latest episode, never historical episodes.
                 if (span.IsOpen && isLast && agent.Status is AgentStatus.Running or AgentStatus.Waiting or AgentStatus.AwaitingApproval)
-                    span = span with { State = agent.Status, ConfirmedThrough = Max(span.ConfirmedThrough, agent.LastObservedAt) };
+                    span = span with { State = agent.Status };
                 var phases = activities[agent.Id].Where(a => a.Kind == ActivityKind.WaitingForAgents &&
                     a.StartedAt.HasValue && span.StartedAt.HasValue && a.StartedAt >= span.StartedAt &&
                     (span.EndedAt is null || a.StartedAt <= span.EndedAt) &&
@@ -233,8 +233,6 @@ public static class AgentExecutionReconstruction
             return span;
         }).OrderBy(s => s.StartedAt ?? s.EndedAt).ThenBy(s => s.Id, StringComparer.Ordinal).ToArray();
     }
-
-    private static long? Max(long? first, long? second) => first is { } a && second is { } b ? Math.Max(a, b) : first ?? second;
 
     private static Confidence Boundary(long? at, bool exact) =>
         at is null ? Confidence.Unknown : exact ? Confidence.Exact : Confidence.Estimated;

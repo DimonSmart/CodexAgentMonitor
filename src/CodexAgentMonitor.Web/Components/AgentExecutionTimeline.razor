@@ -43,6 +43,10 @@
             <ItemContent>
                 <div @key="row.Agent.Id" class="timeline-row execution-row @(SelectedAgentId == row.Agent.Id ? "selected" : "")">
                     <div class="agent" style="@($"--depth:{row.Depth}")">
+                        @for (var level = 0; level < row.Depth; level++)
+                        {
+                            <span class="tree-line @(level == row.Depth - 1 ? "branch-line" : "")" style="@($"--level:{level}")" aria-hidden="true"></span>
+                        }
                         @if (row.HasChildren)
                         {
                             <button class="branch" type="button" aria-expanded="@(!collapsed.Contains(row.Agent.Id))"
@@ -78,7 +82,7 @@
                                     @foreach (var phase in span.Phases.Where(p => p.StartedAt <= to && (p.EndedAt ?? span.ObservedEnd ?? p.StartedAt) >= from))
                                     {
                                         var phaseStart = Math.Max(left, X(phase.StartedAt));
-                                        var phaseEnd = Math.Min(left + width, X(phase.EndedAt ?? (span.IsActive ? Now : span.ObservedEnd ?? phase.StartedAt)));
+                                        var phaseEnd = Math.Min(left + width, X(phase.EndedAt ?? (span.IsActive && span.State == phase.State ? Now : phase.StartedAt)));
                                         if (phaseEnd > phaseStart)
                                         {
                                             <rect class="execution-wait @(phase.State == AgentStatus.AwaitingApproval ? "approval" : "")" x="@Number(phaseStart)" y="6"
@@ -296,7 +300,7 @@
         $"execution-bar {span.State.ToString().ToLowerInvariant()} {(span.StartConfidence != Confidence.Exact || span.EndConfidence != Confidence.Exact ? "uncertain" : "")} {(IsTurn && span.RootTurnId is null ? "turn-uncertain" : "")} {(span.IsOpen ? "open" : "")} {(span.Id == SelectedExecutionId ? "selected" : "")}";
     private static string Number(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
     private static string Name(AgentSummary agent) => agent.Name ?? agent.Role ?? agent.Path ?? (agent.ParentId is null ? "Main agent" : agent.Id);
-    private string Duration(AgentExecutionSpan span) => StatisticsText.Duration(span.StartedAt is { } start ? End(span) - start : null,
+    private string Duration(AgentExecutionSpan span) => StatisticsText.Duration(span.StartedAt is { } start && (span.EndedAt.HasValue || span.IsActive) ? End(span) - start : null,
         span.StartConfidence != Confidence.Exact || span.EndConfidence != Confidence.Exact);
     private string Describe(AgentExecutionSpan span) => $"{EventRedaction.Text(span.Label ?? "Execution")} · {span.AgentId} · {Clock.Format(span.StartedAt)} – {Clock.Format(span.EndedAt)} · {Duration(span)} · {span.State} · {span.Outcome} · boundaries {span.StartConfidence}/{span.EndConfidence}" +
         (IsTurn && span.RootTurnId is null ? " · Turn attribution unknown" : "");

@@ -6,7 +6,7 @@ namespace CodexAgentMonitor.Simulation;
 public enum SimulationScenarioKind
 {
     SingleAgent, ParallelAgents, NestedAgents, SequentialAgents, Reactivation,
-    LongWait, ToolRetry, MultipleProjects, LargeSession, IncompleteTelemetry
+    LongWait, ToolRetry, MultipleProjects, LargeSession, IncompleteTelemetry, ExecutionOverview
 }
 
 public sealed class SimulationScenario(SimulationScenarioKind kind, SimulationClock? clock = null) : ITelemetrySource
@@ -119,6 +119,9 @@ public sealed class SimulationScenario(SimulationScenarioKind kind, SimulationCl
                 case SimulationScenarioKind.IncompleteTelemetry:
                     IncompleteTelemetry();
                     break;
+                case SimulationScenarioKind.ExecutionOverview:
+                    ExecutionOverview();
+                    break;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(scenario));
             }
@@ -177,6 +180,49 @@ public sealed class SimulationScenario(SimulationScenarioKind kind, SimulationCl
             Turn(lead, 25_000, complete: true);
         }
 
+        private void ExecutionOverview()
+        {
+            var root = Start(Root("Execution coordinator"), 0);
+            var reviewer = Child(root, "review", "Reviewer");
+            var builder = Child(root, "build", "Builder");
+            Assign(root, reviewer, "Review the implementation", 500);
+            Assign(root, builder, "Build and test", 600);
+            Start(reviewer, 1_000);
+            Start(builder, 1_500);
+            var verifier = Child(builder, "verify", "Verifier");
+            Assign(builder, verifier, "Run integration tests", 2_000);
+            Start(verifier, 2_500);
+            Operation(builder, "first-build", "Build first attempt", ActivityKind.CommandExecution, 2_000, 3_000, exitCode: 1);
+            Operation(builder, "retry-build", "Build retry", ActivityKind.CommandExecution, 3_500, 5_000, exitCode: 0);
+            Operation(root, "wait", "Wait for workers", ActivityKind.WaitingForAgents, 2_000, 7_000,
+                communication: new(CommunicationKind.Wait, root.Id, [reviewer.Id, builder.Id]));
+            AgentState(root, "waiting", 2_000);
+            Turn(reviewer, 4_000, complete: true);
+            Turn(verifier, 5_000, complete: true, status: "failed");
+            Turn(builder, 6_000, complete: true);
+            AgentState(root, "running", 7_000);
+            Turn(root, 8_000, complete: true);
+
+            Turn(root, 10_000, turn: "turn-2");
+            Assign(root, reviewer, "Recheck the patch", 10_250, "turn-2");
+            Turn(reviewer, 11_000, turn: "turn-2");
+            Operation(reviewer, "second-review", "Recheck", ActivityKind.FileReading, 11_500, 13_000, turn: "turn-2");
+            Turn(reviewer, 13_500, complete: true, turn: "turn-2");
+            var partial = Child(root, "partial", "Partial telemetry worker");
+            Assign(root, partial, "Inspect remaining files", 10_500, "turn-2");
+            Discover(partial, 12_000, due: 12_000);
+            Add(partial, Event(EventKind.TurnStarted, 12_000) with { TurnId = "partial-turn", ActivityKind = ActivityKind.Turn, Label = "Turn" }, 12_000);
+            Request(partial, "unfinished", "Read files", ActivityKind.FileReading, 14_000, 14_000, "partial-turn");
+            // Intentionally no completion for the partial worker or second root turn.
+        }
+
+        private void Assign(AgentIdentity parent, AgentIdentity child, string message, int at, string turn = "turn-1") =>
+            Add(parent, Event(EventKind.Marker, at) with
+            {
+                TurnId = turn, ActivityKind = ActivityKind.AgentCommunication, Label = "Task assignment",
+                Communication = new(CommunicationKind.TaskAssignment, parent.Id, [child.Id], message)
+            }, at);
+
         private void IncompleteTelemetry()
         {
             var lead = Start(Root("Partial telemetry"), 0);
@@ -212,12 +258,12 @@ public sealed class SimulationScenario(SimulationScenarioKind kind, SimulationCl
         private void Discover(AgentIdentity agent, int at, int due) =>
             Add(agent, Event(EventKind.AgentDiscovered, at) with { Agent = agent }, due);
 
-        private void Turn(AgentIdentity agent, int at, bool complete = false, string turn = "turn-1", int? due = null) =>
+        private void Turn(AgentIdentity agent, int at, bool complete = false, string turn = "turn-1", int? due = null, string status = "completed") =>
             Add(agent, Event(complete ? EventKind.TurnCompleted : EventKind.TurnStarted, at) with
             {
                 TurnId = turn, ActivityKind = ActivityKind.Turn, Label = "Turn",
                 StartedAt = complete ? null : epoch + at, EndedAt = complete ? epoch + at : null,
-                Status = complete ? "completed" : null
+                Status = complete ? status : null
             }, due ?? at);
 
         private void Operation(AgentIdentity agent, string id, string label, ActivityKind kind, int from, int to,

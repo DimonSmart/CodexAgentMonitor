@@ -9,6 +9,50 @@ namespace CodexAgentMonitor.Tests;
 
 public sealed class AgentAssignmentTests
 {
+    [Theory]
+    [InlineData(73)]
+    [InlineData(89)]
+    [InlineData(105)]
+    public void TaskFormatterRecognizesFernetShapeWithOrWithoutPadding(int length)
+    {
+        var token = FernetShapedToken(length, 0x80);
+        const string expected = "Task content is encrypted and cannot be displayed.";
+        Assert.Equal(expected, AgentAssignment.FormatTask(token));
+        Assert.Equal(expected, AgentAssignment.FormatTask(token.TrimEnd('=')));
+        Assert.Equal(expected, AgentAssignment.FormatTask("  " + token + "  "));
+    }
+
+    [Fact]
+    public void TaskFormatterPreservesPlainTextAndRejectsMalformedTokens()
+    {
+        Assert.Null(AgentAssignment.FormatTask(null));
+        Assert.Null(AgentAssignment.FormatTask(" "));
+        Assert.Equal("Проверь код", AgentAssignment.FormatTask("Проверь код"));
+        Assert.Equal("password=[redacted]", AgentAssignment.FormatTask("password=secretExample"));
+
+        var token = FernetShapedToken(73, 0x80);
+        foreach (var text in new[]
+        {
+            "gAAAAAB is a prefix",
+            FernetShapedToken(57, 0x80),
+            FernetShapedToken(74, 0x80),
+            FernetShapedToken(73, 0x81),
+            token + "=",
+            token.Insert(10, " "),
+            token.Insert(10, "!"),
+            "Review this token: " + token
+        })
+            Assert.Equal(text, AgentAssignment.FormatTask(text));
+    }
+
+    private static string FernetShapedToken(int length, byte version)
+    {
+        var bytes = new byte[length];
+        Array.Fill(bytes, (byte)0xff);
+        bytes[0] = version;
+        return Convert.ToBase64String(bytes).Replace('+', '-').Replace('/', '_');
+    }
+
     [Fact]
     public void LatestAssignmentRequiresAnUnambiguousObservedRecipientAndOrder()
     {
@@ -86,8 +130,13 @@ public sealed class AgentAssignmentTests
                 """ + "\n");
             await Expect(task).ToHaveTextAsync("Second task <script>bad</script>");
             await Expect(task.Locator("script")).ToHaveCountAsync(0);
+            var encrypted = FernetShapedToken(73, 0x80);
+            await File.AppendAllTextAsync(root, $"""
+                {"timestamp":"2026-12-01T10:00:04Z","type":"response_item","payload":{"type":"function_call","namespace":"collaboration","name":"followup_task","call_id":"encrypted","arguments":"{\"target\":\"/root/worker\",\"message\":\"{{encrypted}}\"}"}}
+                """ + "\n");
+            await Expect(task).ToHaveTextAsync("Task content is encrypted and cannot be displayed.");
             await File.AppendAllTextAsync(root, """
-                {"timestamp":"2026-12-01T10:00:04Z","type":"response_item","payload":{"type":"function_call","namespace":"collaboration","name":"followup_task","call_id":"missing","arguments":"{\"target\":\"/root/worker\"}"}}
+                {"timestamp":"2026-12-01T10:00:05Z","type":"response_item","payload":{"type":"function_call","namespace":"collaboration","name":"followup_task","call_id":"missing","arguments":"{\"target\":\"/root/worker\"}"}}
                 """ + "\n");
             await Expect(task).ToHaveTextAsync("N/A");
         }

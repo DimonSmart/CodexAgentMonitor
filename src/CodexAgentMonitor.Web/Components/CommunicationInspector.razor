@@ -146,7 +146,9 @@
 
         if (request != contentRequest)
             return;
-        message = Redact(taskOrMessage);
+        message = info.Kind is CommunicationKind.Spawn or CommunicationKind.TaskAssignment
+            ? AgentAssignment.FormatTask(taskOrMessage)
+            : Redact(taskOrMessage);
         result = Redact(received);
         loading = false;
     }

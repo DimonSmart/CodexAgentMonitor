@@ -14,7 +14,7 @@
     {
         <h3>Execution</h3>
         <dl>
-            <dt>Task</dt><dd>@Value(assignment ?? (execution.Label is { } label ? EventRedaction.Text(label) : null))</dd>
+            <dt>Task</dt><dd>@Value(assignment ?? AgentAssignment.FormatTask(execution.Label))</dd>
             <dt>ID</dt><dd>@execution.Id</dd>
             <dt>Agent</dt><dd>@execution.AgentId</dd>
             <dt>Model</dt><dd>Historical model: N/A</dd>

@@ -37,6 +37,44 @@ public static class AgentAssignment
             else if (await index.ReadOriginalEventAsync(origin, sessionId, assignment.AgentId, assignment.EventId) is { } json)
                 message = CodexCommunicationContent.Read(json).Message;
         }
-        return string.IsNullOrWhiteSpace(message) ? null : EventRedaction.TextOrJson(message);
+        return FormatTask(message);
+    }
+    public static string? FormatTask(string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+            return null;
+
+        return IsFernetToken(message)
+            ? "Task content is encrypted and cannot be displayed."
+            : EventRedaction.TextOrJson(message);
+    }
+
+    private static bool IsFernetToken(string message)
+    {
+        var token = message.Trim();
+        if (token.Length < 98 || token[0] != 'g')
+            return false;
+
+        var payload = token.TrimEnd('=');
+        var padding = (4 - payload.Length % 4) % 4;
+        if (padding == 3 || (token.Length != payload.Length && token.Length - payload.Length != padding) ||
+            payload.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')))
+            return false;
+
+        byte[] bytes;
+        try
+        {
+            bytes = Convert.FromBase64String(payload.Replace('-', '+').Replace('_', '/') + new string('=', padding));
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+
+        // Fernet v0x80: version (1), timestamp (8), IV (16), ciphertext (16*n), HMAC (32).
+        const int overhead = 1 + 8 + 16 + 32;
+        return bytes.Length >= overhead + 16 && bytes[0] == 0x80 &&
+            (bytes.Length - overhead) % 16 == 0 &&
+            Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_') == payload;
     }
 }

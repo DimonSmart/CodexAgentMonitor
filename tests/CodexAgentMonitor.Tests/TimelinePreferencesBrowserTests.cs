@@ -158,11 +158,16 @@ public sealed class TimelinePreferencesBrowserTests
             var timeline = page.GetByRole(AriaRole.Region, new() { Name = "Agent Execution" });
             await Expect(timeline.Locator(".interaction-link").First).ToBeVisibleAsync();
             await Expect(page.GetByRole(AriaRole.Region, new() { Name = "Simulation controls" }).GetByRole(AriaRole.Status)).ToHaveTextAsync("Completed");
+            await Expect(timeline.GetByRole(AriaRole.Button, new() { NameRegex = new("^Select agent") })).ToHaveCountAsync(4);
+            var builder = timeline.Locator(".execution-row").Filter(new() { Has = timeline.GetByRole(AriaRole.Button, new() { Name = "Select agent Builder", Exact = true }) });
+            await builder.GetByRole(AriaRole.Button, new() { Name = "Toggle agent branch" }).ClickAsync();
             await Expect(timeline.GetByRole(AriaRole.Button, new() { NameRegex = new("^Select agent") })).ToHaveCountAsync(5);
             await Button("Settings").ClickAsync();
             await settings.GetByLabel("Show completed agents").UncheckAsync();
             await Button("Save timeline settings").ClickAsync();
             await Button("Settings").ClickAsync();
+            await Expect(builder).ToBeVisibleAsync();
+            await builder.GetByRole(AriaRole.Button, new() { Name = "Toggle agent branch" }).ClickAsync();
             await Expect(timeline.GetByRole(AriaRole.Button, new() { NameRegex = new("^Select agent") })).ToHaveCountAsync(4);
             await page.GotoAsync("about:blank");
         }

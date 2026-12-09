@@ -49,8 +49,8 @@
                         }
                         @if (row.HasChildren)
                         {
-                            <button class="branch" type="button" aria-expanded="@(!collapsed.Contains(row.Agent.Id))"
-                                    aria-label="Toggle agent branch" @onclick="() => Toggle(row.Agent.Id)">@(collapsed.Contains(row.Agent.Id) ? "▸" : "▾")</button>
+                            <button class="branch" type="button" aria-expanded="@(!IsCollapsed(row.Agent.Id, row.Depth))"
+                                    aria-label="Toggle agent branch" @onclick="() => Toggle(row.Agent.Id, row.Depth)">@(IsCollapsed(row.Agent.Id, row.Depth) ? "▸" : "▾")</button>
                         }
                         else
                         {
@@ -126,7 +126,7 @@
     private sealed record Row(AgentSummary Agent, int Depth, bool HasChildren, IReadOnlyList<AgentExecutionSpan> Spans);
     private sealed record Link(long At, int Top, int Bottom);
     private Row[] rows = [];
-    private readonly HashSet<string> collapsed = new();
+    private readonly Dictionary<string, bool> collapseOverrides = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> order = new();
     private IReadOnlyList<AgentExecutionSpan>? previousExecutions;
     private IReadOnlyList<AgentSummary>? previousAgents;
@@ -217,7 +217,7 @@
             if (Preferences.ShowCompletedAgents || entry.Agent.Id == SelectedAgentId ||
                 entry.Agent.Status is not (AgentStatus.Completed or AgentStatus.Closed or AgentStatus.Cancelled or AgentStatus.Failed))
                 result.Add(new(entry.Agent, entry.Depth, descendants.Length > 0, grouped[entry.Agent.Id].ToArray()));
-            if (!collapsed.Contains(entry.Agent.Id))
+            if (!IsCollapsed(entry.Agent.Id, entry.Depth))
                 foreach (var child in descendants.Reverse()) stack.Push((child, entry.Depth + 1));
         }
         rows = result.ToArray();
@@ -292,9 +292,12 @@
         SetRange((start, Math.Clamp((long)last, start + 250, max)));
         StateHasChanged();
     });
-    private void Toggle(string id)
+    private bool IsCollapsed(string id, int depth) =>
+        collapseOverrides.TryGetValue(id, out var collapsed) ? collapsed : depth > 0;
+
+    private void Toggle(string id, int depth)
     {
-        if (!collapsed.Add(id)) collapsed.Remove(id);
+        collapseOverrides[id] = !IsCollapsed(id, depth);
         BuildRows();
     }
     private bool Visible(AgentExecutionSpan span) => (span.StartedAt ?? span.EndedAt) is { } start && start <= to && End(span) >= from;

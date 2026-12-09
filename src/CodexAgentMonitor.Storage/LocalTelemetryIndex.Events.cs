@@ -13,6 +13,13 @@ public sealed record SessionEvent(string Id, string AgentId, string? AgentName, 
     public SessionEvent() : this("", "", null, "", EventKind.Unknown, null, null, null, null, null, null, null,
         null, null, null, null, false, false) { }
 
+    public string? AgentParentId { get; init; }
+    public string? AgentPath { get; init; }
+    public string? AgentTaskName { get; init; }
+
+    public string AgentDisplayName => Core.AgentDisplayName.Resolve(AgentId, AgentParentId, AgentName,
+        null, AgentPath, AgentTaskName);
+
     public long? Duration => StartedAt is { } start && EndedAt is { } end && end >= start ? end - start : null;
     public bool CanShowOnTimeline => ActivityId is not null && (StartedAt is not null || EndedAt is not null);
 }
@@ -43,6 +50,7 @@ public sealed partial class LocalTelemetryIndex
         """;
     private const string EventColumns = $"""
         e.Id, e.AgentId, coalesce(a.Name, a.Role, a.Path) AS AgentName, e.SourceType, e.Kind,
+        a.ParentId AS AgentParentId, a.Path AS AgentPath, a.TaskName AS AgentTaskName,
         e.ObservedAt, coalesce(e.Description, {ToolName}) AS Description,
         e.Status, {ToolName} AS ToolName, e.TurnId, e.OperationId, e.RelatedAgentId, e.TotalTokens,
         act.Id AS ActivityId, act.StartedAt, act.EndedAt,
@@ -84,6 +92,10 @@ public sealed partial class LocalTelemetryIndex
                      OR instr(lower(e.AgentId), lower(@Search)) > 0
                      OR instr(lower(a.Name), lower(@Search)) > 0
                      OR instr(lower(a.Role), lower(@Search)) > 0
+                     OR instr(lower(a.TaskName), lower(@Search)) > 0
+                     OR instr(lower(a.Path), lower(@Search)) > 0
+                     OR instr(lower(replace(replace(a.TaskName, '_', ' '), '-', ' ')), lower(@Search)) > 0
+                     OR instr(lower(replace(replace(a.Path, '_', ' '), '-', ' ')), lower(@Search)) > 0
                      OR instr(lower(e.Description), lower(@Search)) > 0
                      OR instr(lower({ToolName}), lower(@Search)) > 0
                      OR instr(lower(e.Status), lower(@Search)) > 0

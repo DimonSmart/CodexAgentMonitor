@@ -51,7 +51,7 @@
                                     aria-label="@($"Inspect event {Display(entry.SourceType)} at {Time(entry.ObservedAt)}")"
                                     @onclick="() => EventSelected.InvokeAsync(entry)" @onclick:stopPropagation="true">@Time(entry.ObservedAt)</button>
                         </div>
-                        <span role="cell" title="@Display(entry.AgentName ?? entry.AgentId)">@Display(entry.AgentName ?? entry.AgentId)</span>
+                        <span role="cell" title="@Display(entry.AgentDisplayName)">@Display(entry.AgentDisplayName)</span>
                         <span role="cell" title="@Display(entry.SourceType)">@Display(entry.SourceType)</span>
                         <span role="cell" title="@Display(entry.Description)">@Display(entry.Description)</span>
                         <span role="cell">@Duration(entry)</span><span role="cell">@Display(entry.Status)</span>

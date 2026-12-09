@@ -65,6 +65,41 @@ public sealed class TelemetryPipelineTests : IDisposable
         Assert.Equal("/root/path_name", agent.Path);
         Assert.Equal("idd_factory_worker_b0006_0003", agent.TaskName);
         Assert.Equal("Idd factory worker b0006 0003", agent.DisplayName);
+        var page = await index.ListEventsAsync(DataOrigin.Codex, "root", new(), 0, 10);
+        Assert.Equal(agent.DisplayName, Assert.Single(page.Events).AgentDisplayName);
+    }
+
+    [Fact]
+    public async Task AgentDisplayNameWorksAfterMigratingVersionNineIndex()
+    {
+        var index = await OpenIndexAsync();
+        var log = Path.Combine(workspace, "rollout-old-task-name.jsonl");
+        await File.WriteAllLinesAsync(log,
+        [
+            """{"type":"session_meta","payload":{"id":"named-worker","session_id":"root","parent_thread_id":"root","agent_nickname":"Scout","agent_path":"/root/idd_factory_worker_b0006_0003"}}"""
+        ]);
+        await IngestFileAsync(index, log);
+        await using (var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(workspace, "codex.sqlite")}"))
+        {
+            await db.OpenAsync();
+            await using var command = db.CreateCommand();
+            command.CommandText = """
+                DROP VIEW AgentsWithCurrentStatus;
+                ALTER TABLE Agents DROP COLUMN TaskName;
+                CREATE VIEW AgentsWithCurrentStatus AS SELECT * FROM Agents;
+                PRAGMA user_version = 9;
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        index = await OpenIndexAsync();
+        var agent = Assert.Single(await index.ListAgentsAsync(DataOrigin.Codex, "root"));
+        Assert.Null(agent.TaskName);
+        Assert.Equal("Scout", agent.Name);
+        Assert.Equal("/root/idd_factory_worker_b0006_0003", agent.Path);
+        Assert.Equal("Idd factory worker b0006 0003", agent.DisplayName);
+        Assert.NotEmpty((await index.ListEventsAsync(DataOrigin.Codex, "root", new(), 0, 10)).Events);
     }
 
     [Fact]

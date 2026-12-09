@@ -40,7 +40,7 @@ public sealed class AgentAssignmentTests
             token + "=",
             token.Insert(10, " "),
             token.Insert(10, "!"),
-            "Review this token: " + token
+            "Review this value: " + token
         })
             Assert.Equal(text, AgentAssignment.FormatTask(text));
     }
@@ -132,7 +132,7 @@ public sealed class AgentAssignmentTests
             await Expect(task.Locator("script")).ToHaveCountAsync(0);
             var encrypted = FernetShapedToken(73, 0x80);
             await File.AppendAllTextAsync(root, $"""
-                {"timestamp":"2026-12-01T10:00:04Z","type":"response_item","payload":{"type":"function_call","namespace":"collaboration","name":"followup_task","call_id":"encrypted","arguments":"{\"target\":\"/root/worker\",\"message\":\"{{encrypted}}\"}"}}
+                {"timestamp":"2026-12-01T10:00:04Z","type":"response_item","payload":{"type":"function_call","namespace":"collaboration","name":"followup_task","call_id":"encrypted","arguments":"{\"target\":\"/root/worker\",\"message\":\"{{{encrypted}}}\"}"}}
                 """ + "\n");
             await Expect(task).ToHaveTextAsync("Task content is encrypted and cannot be displayed.");
             await File.AppendAllTextAsync(root, """

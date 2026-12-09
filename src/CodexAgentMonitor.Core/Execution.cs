@@ -33,6 +33,46 @@ public sealed record AgentSummary(string Id, string? SessionId, string? ParentId
 {
     public AgentSummary() : this("", null, null, null, null, null, null, null, null, null, null,
         null, null, AgentStatus.Unknown) { }
+
+    public string? TaskName { get; init; }
+
+    public string DisplayName =>
+        AgentDisplayName.Resolve(Id, ParentId, Name, Role, Path, TaskName);
+}
+
+public static class AgentDisplayName
+{
+    public static string Resolve(string id, string? parentId, string? nickname, string? role,
+        string? path, string? taskName)
+    {
+        if (parentId is not null)
+        {
+            var namedPath = path?.StartsWith("/root/", StringComparison.Ordinal) == true ? path : null;
+            var label = Humanize(taskName) ?? Humanize(namedPath);
+            if (label is not null)
+                return label;
+        }
+
+        return NonEmpty(nickname) ?? NonEmpty(role) ?? NonEmpty(path) ??
+            (parentId is null ? "Main agent" : id);
+    }
+
+    private static string? Humanize(string? value)
+    {
+        if (NonEmpty(value) is not { } name)
+            return null;
+
+        var leaf = name.TrimEnd('/');
+        leaf = leaf[(leaf.LastIndexOf('/') + 1)..];
+        if (Guid.TryParse(leaf, out _))
+            return null;
+        var words = string.Join(" ", leaf.Replace('_', ' ').Replace('-', ' ')
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        return words.Length == 0 ? null : char.ToUpperInvariant(words[0]) + words[1..];
+    }
+
+    private static string? NonEmpty(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value;
 }
 
 public sealed record Activity(string AgentId, string Id, string? TurnId, ActivityKind Kind, string? Label,

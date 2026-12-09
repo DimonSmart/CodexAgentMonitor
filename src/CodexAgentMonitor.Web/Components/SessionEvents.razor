@@ -11,7 +11,7 @@
                 <option value="">All agents</option>
                 @foreach (var agent in Agents)
                 {
-                    <option value="@agent.Id">@EventRedaction.Text(agent.Name ?? agent.Role ?? agent.Path ?? agent.Id)</option>
+                    <option value="@agent.Id">@EventRedaction.Text(agent.DisplayName)</option>
                 }
             </select>
         </label>

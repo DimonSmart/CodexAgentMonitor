@@ -122,7 +122,7 @@ public sealed class AgentAssignmentTests
             await page.RunAndWaitForWebSocketAsync(() => page.GotoAsync(client.BaseAddress!.ToString(), new() { WaitUntil = WaitUntilState.DOMContentLoaded }));
             var timeline = page.GetByRole(AriaRole.Region, new() { Name = "Execution timeline" });
             var inspector = page.GetByRole(AriaRole.Complementary, new() { Name = "Inspector" });
-            await timeline.GetByRole(AriaRole.Button, new() { Name = "Select agent /root/worker" }).ClickAsync();
+            await timeline.GetByRole(AriaRole.Button, new() { Name = "Select agent Worker" }).ClickAsync();
             var task = inspector.Locator("dt").Filter(new() { HasText = "Task" }).Locator("+ dd");
             await Expect(task).ToHaveTextAsync("First task password=[redacted]");
             await File.AppendAllTextAsync(root, """

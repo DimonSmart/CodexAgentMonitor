@@ -36,7 +36,7 @@ internal static class LargeJsonlRecord
     {
         Fields.Root => name is "timestamp" or "type" or "payload",
         Fields.Payload => name is "type" or "turn_id" or "thread_id" or "id" or "session_id" or "parent_thread_id"
-            or "source" or "agent_nickname" or "agent_path" or "cwd" or "originator" or "cli_version" or "model"
+            or "source" or "agent_nickname" or "agent_path" or "task_name" or "cwd" or "originator" or "cli_version" or "model"
             or "effort" or "started_at" or "completed_at" or "error" or "item" or "info" or "usage" or "response_id"
             or "call_id" or "name" or "namespace" or "arguments" or "output" or "author" or "recipient"
             or "other_recipients" or "content" or "started_at_ms" or "completed_at_ms",

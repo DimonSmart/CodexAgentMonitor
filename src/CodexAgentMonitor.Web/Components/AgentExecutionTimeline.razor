@@ -307,7 +307,7 @@
     private string SpanClass(AgentExecutionSpan span) =>
         $"execution-bar {span.State.ToString().ToLowerInvariant()} {(span.StartConfidence != Confidence.Exact || span.EndConfidence != Confidence.Exact ? "uncertain" : "")} {(IsTurn && span.RootTurnId is null ? "turn-uncertain" : "")} {(span.IsOpen ? "open" : "")} {(span.Id == SelectedExecutionId ? "selected" : "")}";
     private static string Number(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
-    private static string Name(AgentSummary agent) => agent.Name ?? agent.Role ?? agent.Path ?? (agent.ParentId is null ? "Main agent" : agent.Id);
+    private static string Name(AgentSummary agent) => agent.DisplayName;
     private string Duration(AgentExecutionSpan span) => StatisticsText.Duration(span.StartedAt is { } start && (span.EndedAt.HasValue || span.IsActive) ? End(span) - start : null,
         span.StartConfidence != Confidence.Exact || span.EndConfidence != Confidence.Exact);
     private string Describe(AgentExecutionSpan span) => $"{EventRedaction.Text(span.Label ?? "Execution")} · {span.AgentId} · {Clock.Format(span.StartedAt)} – {Clock.Format(span.EndedAt)} · {Duration(span)} · {span.State} · {span.Outcome} · boundaries {span.StartConfidence}/{span.EndConfidence}" +

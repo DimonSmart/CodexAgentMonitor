@@ -91,6 +91,7 @@ public sealed class CommunicationTests
                 command.CommandText = """
                     DROP INDEX EventsByAgentCommunication;
                     DROP VIEW AgentsWithCurrentStatus;
+                    ALTER TABLE Agents DROP COLUMN TaskName;
                     DROP INDEX OpenWaitsByAgent;
                     ALTER TABLE Events DROP COLUMN Communication;
                     PRAGMA user_version = 7;

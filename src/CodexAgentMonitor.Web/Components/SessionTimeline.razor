@@ -501,7 +501,7 @@
 
     private static string Number(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
     private static string AgentName(AgentSummary agent) =>
-        agent.Name ?? agent.Role ?? agent.Path ?? (agent.ParentId is null ? "Main agent" : agent.Id);
+        agent.DisplayName;
     private string Describe(Activity activity)
     {
         var duration = activity.Confidence != Confidence.Unknown && activity.StartedAt is { } start &&

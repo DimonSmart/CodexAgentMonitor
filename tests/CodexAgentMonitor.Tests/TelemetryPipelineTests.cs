@@ -50,6 +50,24 @@ public sealed class TelemetryPipelineTests : IDisposable
     }
 
     [Fact]
+    public async Task ExplicitTaskNameIsIndexedWithoutChangingNicknameOrPath()
+    {
+        var index = await OpenIndexAsync();
+        var log = Path.Combine(workspace, "rollout-task-name.jsonl");
+        await File.WriteAllLinesAsync(log,
+        [
+            """{"type":"session_meta","payload":{"id":"named-worker","session_id":"root","parent_thread_id":"root","agent_nickname":"Scout","agent_path":"/root/path_name","task_name":"idd_factory_worker_b0006_0003"}}"""
+        ]);
+        await IngestFileAsync(index, log);
+        index = await OpenIndexAsync();
+        var agent = Assert.Single(await index.ListAgentsAsync(DataOrigin.Codex, "root"));
+        Assert.Equal("Scout", agent.Name);
+        Assert.Equal("/root/path_name", agent.Path);
+        Assert.Equal("idd_factory_worker_b0006_0003", agent.TaskName);
+        Assert.Equal("Idd factory worker b0006 0003", agent.DisplayName);
+    }
+
+    [Fact]
     public async Task CorrelatedWaitsSurviveRestartAndClearIndependently()
     {
         const string agentId = "waiting-root";
@@ -559,6 +577,7 @@ public sealed class TelemetryPipelineTests : IDisposable
                 DROP INDEX EventsByAgentKind;
                 DROP INDEX EventsByAgentCommunication;
                 DROP VIEW AgentsWithCurrentStatus;
+                ALTER TABLE Agents DROP COLUMN TaskName;
                 DROP INDEX OpenWaitsByAgent;
                 DROP INDEX FailedActivitiesByAgent;
                 DROP INDEX SessionsByProject;

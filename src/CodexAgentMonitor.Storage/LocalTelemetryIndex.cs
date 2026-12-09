@@ -73,7 +73,13 @@ public sealed partial class LocalTelemetryIndex : ITelemetryIndex
             if (version is >= 1 and <= 7)
                 await db.ExecuteAsync(new CommandDefinition(Schema.Migrate7To8,
                     transaction: transaction, cancellationToken: cancellationToken));
-            if (version is >= 1 and <= 8)
+            if (version is >= 1 and <= 9)
+                await db.ExecuteAsync(new CommandDefinition(Schema.AddAgentTaskName,
+                    transaction: transaction, cancellationToken: cancellationToken));
+            if (version == 9)
+                await db.ExecuteAsync(new CommandDefinition("DROP VIEW AgentsWithCurrentStatus; DROP INDEX OpenWaitsByAgent;",
+                    transaction: transaction, cancellationToken: cancellationToken));
+            if (version is >= 1 and <= 9)
                 await db.ExecuteAsync(new CommandDefinition($"{Schema.AgentStatusProjection}\nPRAGMA user_version = {Schema.Version}",
                     transaction: transaction, cancellationToken: cancellationToken));
             else if (version != 0 && version != Schema.Version)
@@ -326,14 +332,15 @@ public sealed partial class LocalTelemetryIndex : ITelemetryIndex
             _ => at
         };
         await db.ExecuteAsync(Command("""
-            INSERT INTO Agents(Id, SessionId, ParentId, Name, Role, Path, WorkingDirectory, Client,
+            INSERT INTO Agents(Id, SessionId, ParentId, Name, Role, TaskName, Path, WorkingDirectory, Client,
                 ClientVersion, Model, Effort, StartedAt, LastObservedAt, Status, StatusAt)
-            VALUES (@Id, @SessionId, @ParentId, @Name, @Role, @Path, @WorkingDirectory, @Client,
+            VALUES (@Id, @SessionId, @ParentId, @Name, @Role, @TaskName, @Path, @WorkingDirectory, @Client,
                 @ClientVersion, @Model, @Effort, @FirstObserved, @At, @Status, @StatusAt)
             ON CONFLICT(Id) DO UPDATE SET
                 SessionId = coalesce(excluded.SessionId, Agents.SessionId),
                 ParentId = coalesce(excluded.ParentId, Agents.ParentId),
                 Name = coalesce(excluded.Name, Agents.Name),
+                TaskName = coalesce(excluded.TaskName, Agents.TaskName),
                 Role = coalesce(excluded.Role, Agents.Role),
                 Path = coalesce(excluded.Path, Agents.Path),
                 WorkingDirectory = coalesce(excluded.WorkingDirectory, Agents.WorkingDirectory),
@@ -350,7 +357,7 @@ public sealed partial class LocalTelemetryIndex : ITelemetryIndex
                 StatusAt = max(coalesce(Agents.StatusAt, excluded.StatusAt), coalesce(excluded.StatusAt, Agents.StatusAt))
             """, new
         {
-            agent.Id, agent.SessionId, agent.ParentId, agent.Name, agent.Role, agent.Path, agent.WorkingDirectory,
+            agent.Id, agent.SessionId, agent.ParentId, agent.Name, agent.Role, agent.TaskName, agent.Path, agent.WorkingDirectory,
             agent.Client, agent.ClientVersion, entry.Model, entry.Effort, At = at, Status = status,
             FirstObserved = entry.StartedAt ?? at, StatusAt = status == AgentStatus.Unknown ? null : statusAt
         }));

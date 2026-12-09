@@ -20,7 +20,10 @@ public enum AgentStatus { Unknown, Running, Waiting, AwaitingApproval, Idle, Com
 
 public sealed record AgentIdentity(
     string Id, string? SessionId, string? ParentId, string? Name, string? Role,
-    string? Path, string? WorkingDirectory, string? Client, string? ClientVersion);
+    string? Path, string? WorkingDirectory, string? Client, string? ClientVersion)
+{
+    public string? TaskName { get; init; }
+}
 
 public sealed record TelemetryEvent(string Id, string SourceType, EventKind Kind, long? ObservedAt)
 {

@@ -4,14 +4,14 @@ namespace CodexAgentMonitor.Storage;
 
 internal static class Schema
 {
-    internal const int Version = 9;
+    internal const int Version = 10;
 
     internal static readonly string AgentStatusProjection = $"""
         CREATE INDEX OpenWaitsByAgent ON Activities(AgentId, StartedAt)
             WHERE Kind = {(int)ActivityKind.WaitingForAgents} AND EndedAt IS NULL AND IsPoint = 0;
         CREATE VIEW AgentsWithCurrentStatus AS
         SELECT a.Id, a.SessionId, a.ParentId, a.Name, a.Role, a.Path, a.WorkingDirectory,
-            a.Client, a.ClientVersion, a.Model, a.Effort, a.StartedAt, a.LastObservedAt,
+            a.Client, a.ClientVersion, a.Model, a.Effort, a.StartedAt, a.LastObservedAt, a.TaskName,
             CASE WHEN EXISTS (
                 SELECT 1 FROM Activities wait
                 WHERE wait.AgentId = a.Id AND wait.Kind = {(int)ActivityKind.WaitingForAgents}
@@ -28,6 +28,10 @@ internal static class Schema
                             AND (turn.EndedAt IS NOT NULL OR turn.Status IN ('completed', 'failed', 'cancelled')))
             ) THEN {(int)AgentStatus.Waiting} ELSE a.Status END AS Status
         FROM Agents a;
+        """;
+
+    internal const string AddAgentTaskName = """
+        ALTER TABLE Agents ADD COLUMN TaskName TEXT;
         """;
 
     internal const string Migrate7To8 = """
@@ -121,7 +125,7 @@ internal static class Schema
         CREATE INDEX SessionsByLastObserved ON Sessions(LastObservedAt);
         CREATE INDEX SessionsByProject ON Sessions(ProjectId);
         CREATE TABLE Agents (
-            Id TEXT PRIMARY KEY, SessionId TEXT, ParentId TEXT, Name TEXT, Role TEXT,
+            Id TEXT PRIMARY KEY, SessionId TEXT, ParentId TEXT, Name TEXT, Role TEXT, TaskName TEXT,
             Path TEXT, WorkingDirectory TEXT, Client TEXT, ClientVersion TEXT, Model TEXT, Effort TEXT,
             StartedAt INTEGER, LastObservedAt INTEGER, Status INTEGER NOT NULL DEFAULT 0, StatusAt INTEGER
         );

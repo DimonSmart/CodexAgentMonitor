@@ -55,6 +55,9 @@ internal static partial class CodexJsonlParser
                 payload.String("agent_nickname") ?? spawn.String("agent_nickname"), spawn.String("agent_role"),
                 payload.String("agent_path") ?? spawn.String("agent_path"), payload.String("cwd"),
                 payload.String("originator") ?? payload.String("source"), payload.String("cli_version"))
+            {
+                TaskName = NonEmpty(payload.String("task_name")) ?? NonEmpty(spawn.String("task_name"))
+            }
         };
     }
 

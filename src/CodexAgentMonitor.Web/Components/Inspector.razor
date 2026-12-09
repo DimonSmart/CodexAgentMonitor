@@ -85,7 +85,10 @@
         else
         {
         <dl>
-            <dt>Name</dt><dd>@Value(agent.Name)</dd>
+            <dt>Name</dt><dd>@Value(agent.DisplayName)</dd>
+            <dt>Nickname</dt><dd>@Value(agent.Name)</dd>
+            <dt>Task name</dt><dd>@Value(agent.TaskName)</dd>
+            <dt>Path</dt><dd>@Value(agent.Path)</dd>
             <dt>ID</dt><dd>@Value(agent.Id)</dd>
             <dt>Role</dt><dd>@Value(agent.Role)</dd>
             <dt>Status</dt><dd>@agent.Status</dd>
